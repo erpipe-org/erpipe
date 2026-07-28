@@ -88,7 +88,7 @@ function makeTransport(env: Env): OdooTransport | null {
   const transportPref = (env.ODOO_TRANSPORT ?? "").toLowerCase();
   const apiKey = env.ODOO_API_KEY?.trim();
   const password = env.ODOO_PASSWORD?.trim() || apiKey;
-  const username = env.ODOO_USERNAME?.trim() || "admin";
+  const username = env.ODOO_USERNAME?.trim();
 
   const useJson2 =
     transportPref === "json2" || (transportPref !== "xmlrpc" && !!apiKey && !env.ODOO_PASSWORD);
@@ -105,7 +105,15 @@ function makeTransport(env: Env): OdooTransport | null {
     });
   }
 
+  // xmlrpc/JSON-RPC-password path: username is required. Previously this fell
+  // back silently to Odoo's default "admin" — do not guess; surface the gap.
   if (!password) return null;
+  if (!username) {
+    console.warn(
+      "ODOO_USERNAME is not set; refusing to fall back to the default 'admin' account. Set ODOO_USERNAME explicitly.",
+    );
+    return null;
+  }
   return new XmlRpcTransport({
     url,
     db,
@@ -163,8 +171,11 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
         fieldPolicy = FieldPolicy.fromDoc(
           JSON.parse(this.env.ODOO_MCP_FIELD_POLICY_JSON) as object,
         );
-      } catch {
-        /* ignore invalid policy JSON */
+      } catch (e) {
+        console.warn(
+          "ODOO_MCP_FIELD_POLICY_JSON is set but could not be parsed; falling back to the default field policy.",
+          e instanceof Error ? e.message : e,
+        );
       }
     }
     installCloudV1ContractCompatibility(this.server);
