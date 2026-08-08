@@ -29,7 +29,7 @@
     "cf-typegen": "wrangler types"
   },
   "dependencies": {
-    "@cloudflare/workers-oauth-provider": "0.8.2",
+    "@cloudflare/workers-oauth-provider": "0.10.0",
     "@erpipe/core": "file:../core",
     "@modelcontextprotocol/sdk": "^1.12.1",
     "agents": "0.17.4",
