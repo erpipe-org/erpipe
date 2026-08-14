@@ -16,14 +16,30 @@ export const PREVIEW_SLICE_MED = 300;
 /** Tool handlers return a loose JSON-serializable object with a success flag. */
 export type ToolResult = { success: boolean } & Record<string, unknown>;
 
+// Odoo-side schema drift (renames across versions, missing modules) surfaces as
+// these upstream messages; the remediation is always the same schema lookups.
+const SCHEMA_DRIFT_RE = /doesn'?t exist|Invalid field '.+' on/i;
+const SCHEMA_DRIFT_HINT =
+  "Check the exact model/field names for this Odoo version with list_models, get_model_fields, or model_facts before retrying.";
+
+function synthesizedHint(message: string): string | undefined {
+  return SCHEMA_DRIFT_RE.test(message) ? SCHEMA_DRIFT_HINT : undefined;
+}
+
 export function fail(error: unknown, tool?: string): ToolResult {
   if (isOdooError(error)) {
-    return tool
-      ? { success: false, tool, error: error.message, code: error.code }
-      : { success: false, error: error.message, code: error.code };
+    const hint = error.hint ?? synthesizedHint(error.message);
+    const base = tool
+      ? { success: false as const, tool, error: error.message, code: error.code }
+      : { success: false as const, error: error.message, code: error.code };
+    return hint ? { ...base, hint } : base;
   }
   const message = error instanceof Error ? error.message : String(error);
-  return tool ? { success: false, tool, error: message } : { success: false, error: message };
+  const hint = synthesizedHint(message);
+  const base = tool
+    ? { success: false as const, tool, error: message }
+    : { success: false as const, error: message };
+  return hint ? { ...base, hint } : base;
 }
 
 export async function fieldsGet(

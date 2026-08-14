@@ -17,6 +17,18 @@ describe("buildJson2Payload", () => {
     expect(() => buildJson2Payload("weird_method", [1], {})).toThrow(OdooError);
   });
 
+  it("rejects positional args for unmapped methods before any request, with a kwargs hint", () => {
+    try {
+      buildJson2Payload("render", [1, 2], {});
+      expect.unreachable("buildJson2Payload should have thrown");
+    } catch (e) {
+      expect(e).toBeInstanceOf(OdooError);
+      const err = e as OdooError;
+      expect(err.message).toContain("JSON-2 requires keyword args for method render");
+      expect(err.hint).toContain("kwargs");
+    }
+  });
+
   it("rejects duplicate kwargs", () => {
     expect(() => buildJson2Payload("search", [[]], { domain: [] })).toThrow(/both positionally/);
   });

@@ -11,6 +11,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Hosted HITL docs: after a write waits for owner approval, agents should poll for about 30 seconds instead of ending the conversation.
 
+## [0.1.2] — 2026-08-14
+
+### Fixed
+
+- Count aggregations (`__count`) on Odoo 19+ now send a valid `formatted_read_group` spec instead of `__count:sum`.
+
+### Changed
+
+- Validation and governance errors include a short `hint` (allowed methods on allowlist denial, group-by guidance, schema lookup tools when a model or field is missing).
+
+### Packages
+
+| Package | Version |
+|---------|---------|
+| `@erpipe/odoo-xmlrpc` | `0.1.1` |
+| `@erpipe/core` | `0.1.2` |
+
 ## [0.1.1] — 2026-07-19
 
 ### Changed

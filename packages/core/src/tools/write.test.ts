@@ -135,6 +135,23 @@ describe("write gate", () => {
     expect(transport.calls).toHaveLength(0);
   });
 
+  it("allowlist denial lists allowed methods for the model and says it is dashboard-managed", async () => {
+    const transport = mockTransport();
+    const result = await executeMethod(transport, {
+      model: "stock.move",
+      method: "action_cancel",
+      writesEnabled: true,
+      allowUnknownMethods: false,
+      allowedMethods: ["stock.move.action_done", "res.partner.name_get"],
+    });
+    expect(result).toMatchObject({ success: false, code: "WRITE_GATE_DENIED" });
+    expect(result.error).toBe("method stock.move.action_cancel not in allowlist");
+    expect(result.allowed_methods).toEqual(["stock.move.action_done"]);
+    expect(result.hint).toContain("dashboard");
+    expect(result.hint).toContain("stock.move");
+    expect(transport.calls).toHaveLength(0);
+  });
+
   it("redirects create/write/unlink to gated write path with next_tool", async () => {
     const transport = mockTransport();
     const result = await executeMethod(transport, {

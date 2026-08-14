@@ -30,6 +30,7 @@ export function buildJson2Payload(
     throw new OdooError(
       "TRANSPORT_ERROR",
       `JSON-2 requires keyword args for method ${method}; positional only mapped for common ORM methods.`,
+      `Call ${method} with keyword args (kwargs={...}) instead of positional args.`,
     );
   }
   if (args.length > argNames.length) {

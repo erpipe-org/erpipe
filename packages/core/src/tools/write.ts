@@ -471,11 +471,14 @@ export async function executeMethod(
     const key = `${opts.model}.${method}`;
     const allowed = opts.allowedMethods ?? [];
     if (!opts.allowUnknownMethods && !allowed.includes(key)) {
+      const modelAllowed = allowed.filter((m) => m.startsWith(`${opts.model}.`));
       return {
         success: false,
         tool: "execute_method",
         code: "WRITE_GATE_DENIED",
         error: `method ${key} not in allowlist`,
+        allowed_methods: modelAllowed,
+        hint: `Allowlist is dashboard-managed (Connections → governance). Methods currently allowed for ${opts.model}: ${modelAllowed.join(", ") || "(none)"}. Ask the workspace owner to add "${method}" if needed.`,
       };
     }
     // Side-effect methods require writes_enabled

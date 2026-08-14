@@ -160,20 +160,29 @@ export async function aggregateRecords(
   try {
     validateModelName(opts.model);
     if (!opts.group_by?.length) {
-      throw new OdooError("VALIDATION_ERROR", "group_by must include at least one field");
+      throw new OdooError(
+        "VALIDATION_ERROR",
+        "group_by must include at least one field",
+        'Aggregate needs at least one group_by field (e.g. ["state"]); use search_count for a plain total or search_records to list rows.',
+      );
     }
     const offset = opts.offset ?? 0;
     if (offset < 0) throw new OdooError("VALIDATION_ERROR", "offset must be >= 0");
     const clampedLimit = opts.limit != null ? clampLimit(opts.limit, MAX_SEARCH_LIMIT) : null;
     const domain = normalizeDomainInput(opts.domain);
+    const version = await transport.serverVersion();
+    const major = version.major;
     const normalizedMeasures: string[] = [];
     for (const spec of opts.measures || []) {
       const [field, agg] = parseMeasure(spec);
-      normalizedMeasures.push(`${field}:${agg}`);
+      // Odoo >= 19 formatted_read_group accepts only the literal __count aggregate;
+      // __count:sum is rejected server-side with "Invalid field '__count'".
+      if (field === "__count" && major >= 19) {
+        normalizedMeasures.push("__count");
+      } else {
+        normalizedMeasures.push(`${field}:${agg}`);
+      }
     }
-
-    const version = await transport.serverVersion();
-    const major = version.major;
     let methodUsed = "read_group";
     let rows: unknown;
     const fallbackReason: string | null = null;

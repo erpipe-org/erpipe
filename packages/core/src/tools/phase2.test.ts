@@ -102,6 +102,50 @@ describe("aggregateRecords", () => {
     expect(res.method).toBe("formatted_read_group");
   });
 
+  it("sends literal __count to formatted_read_group on Odoo 19+", async () => {
+    const t = mockTransport(19);
+    const res = await aggregateRecords(t, {
+      model: "account.move",
+      group_by: ["state"],
+      measures: ["__count"],
+    });
+    expect(res.success).toBe(true);
+    const call = t.calls.find(
+      (c) => (c as { method: string }).method === "formatted_read_group",
+    ) as { kwargs: { aggregates: string[] } };
+    expect(call.kwargs.aggregates).toEqual(["__count"]);
+    expect(JSON.stringify(call.kwargs)).not.toContain("__count:sum");
+  });
+
+  it("collapses __count:<agg> to literal __count on Odoo 19+", async () => {
+    const t = mockTransport(19);
+    const res = await aggregateRecords(t, {
+      model: "sale.order",
+      group_by: ["state"],
+      measures: ["__count:count", "amount_total:sum"],
+    });
+    expect(res.success).toBe(true);
+    const call = t.calls.find(
+      (c) => (c as { method: string }).method === "formatted_read_group",
+    ) as { kwargs: { aggregates: string[] } };
+    expect(call.kwargs.aggregates).toEqual(["__count", "amount_total:sum"]);
+  });
+
+  it("keeps legacy __count:sum mapping on Odoo < 19 (regression)", async () => {
+    const t = mockTransport(18);
+    const res = await aggregateRecords(t, {
+      model: "account.move",
+      group_by: ["state"],
+      measures: ["__count"],
+    });
+    expect(res.success).toBe(true);
+    expect(res.method).toBe("read_group");
+    const call = t.calls.find((c) => (c as { method: string }).method === "read_group") as {
+      kwargs: { fields: string[] };
+    };
+    expect(call.kwargs.fields).toEqual(["__count:sum"]);
+  });
+
   it("requires group_by", async () => {
     const t = mockTransport();
     const res = await aggregateRecords(t, {
@@ -109,6 +153,38 @@ describe("aggregateRecords", () => {
       group_by: [],
     });
     expect(res.success).toBe(false);
+    expect(res.error).toBe("group_by must include at least one field");
+    expect(res.hint).toContain("search_count");
+    expect(res.hint).toContain("search_records");
+  });
+
+  it("adds schema-drift hint when Odoo rejects a model or field name", async () => {
+    const t = mockTransport(18, {
+      read_group: () => {
+        throw new Error("Object maintenance.equipment doesn't exist");
+      },
+    });
+    const res = await aggregateRecords(t, {
+      model: "maintenance.equipment",
+      group_by: ["state"],
+    });
+    expect(res.success).toBe(false);
+    expect(res.hint).toContain("list_models");
+    expect(res.hint).toContain("model_facts");
+  });
+
+  it("adds schema-drift hint for invalid field errors from Odoo", async () => {
+    const t = mockTransport(19, {
+      formatted_read_group: () => {
+        throw new Error("Invalid field 'description_ecommerce' on 'product.template'");
+      },
+    });
+    const res = await aggregateRecords(t, {
+      model: "product.template",
+      group_by: ["state"],
+    });
+    expect(res.success).toBe(false);
+    expect(res.hint).toContain("get_model_fields");
   });
 
   it("rejects unsupported aggregator", async () => {
