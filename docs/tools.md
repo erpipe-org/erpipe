@@ -64,7 +64,7 @@ Every Odoo-bound hosted tool requires an explicit `instance` key (`list_instance
 | `chatter_post` | Post a chatter message |
 | `execute_method` | Call a model method (safety-classified) |
 
-Writes require host policy. Prefer **preview → validate → execute**. On hosted product: connection `writes_enabled` defaults OFF; owner HITL / `write_mode` and journal gates still apply. When `execute_approved_write` returns `HITL_APPROVAL_REQUIRED`, that is a **wait state** (not failure): keep the approval object, have the owner Approve in the dashboard, then poll `get_write_approval_status` or retry execute.
+Writes require host policy. Prefer **preview → validate → execute**. On hosted product: connection `writes_enabled` defaults OFF; owner HITL / `write_mode` and journal gates still apply. When `execute_approved_write` returns `HITL_APPROVAL_REQUIRED`, that is a **short wait** (not failure, not a chat end): keep the approval object, tell the owner to Approve (typically ~30 seconds via dashboard / push / email), **sleep 5–10s then poll** `get_write_approval_status` (or retry execute with the same approval). After ~30–45s if still pending, tell the user it remains in Approvals.
 
 ### Phase 4 — reports (5)
 
@@ -88,7 +88,7 @@ Writes require host policy. Prefer **preview → validate → execute**. On host
 
 | Tool | Purpose |
 |------|---------|
-| `get_write_approval_status` | Poll a write approval by `approval_request_id` while waiting for owner Approve |
+| `get_write_approval_status` | Poll a write approval by `approval_request_id` while waiting for owner Approve (sleep 5–10s between polls; cap ~30–45s) |
 
 ### Multi-instance (read-only fleet)
 
