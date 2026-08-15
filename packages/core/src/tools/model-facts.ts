@@ -351,7 +351,8 @@ function nextStepsForCode(code: string): string[] {
     default:
       return [
         "Use returned field names and selection keys only — do not invent fields.",
-        "Call search_records with model + domain/query, or preview_write for writes.",
+        "Do not call model_facts again this session for the same cache_key.",
+        "Call search_records with model + domain/query (omit fields; limit ≤ 50), or preview_write for writes.",
       ];
   }
 }
@@ -482,9 +483,20 @@ export async function modelFacts(
         ? Math.max(0, callsAtEnd - callsAtStart)
         : targets.length + (resolveSource === "explicit" ? 0 : 1);
 
+    const cacheKey = `mf:${shortHash(
+      JSON.stringify({
+        models: opts.models ?? null,
+        query: opts.query?.trim() ?? null,
+        intent,
+        field_names: opts.field_names ?? null,
+      }),
+    )}`;
+
     const payload: ToolResult = {
       success: accessible.length > 0,
       tool: "model_facts",
+      cache_key: cacheKey,
+      reuse: "Do not call model_facts again this session for this cache_key; use returned field names.",
       ir_model_access: irModelAccess,
       resolve_source: resolveSource,
       models: modelsOut,

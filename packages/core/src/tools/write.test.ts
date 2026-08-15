@@ -168,4 +168,18 @@ describe("write gate", () => {
     expect(result.next_steps).toBeDefined();
     expect(transport.calls).toHaveLength(0);
   });
+
+  it("hints when execute_method is called with a single id", async () => {
+    const transport = mockTransport();
+    const result = await executeMethod(transport, {
+      model: "stock.picking",
+      method: "action_cancel",
+      args: [[12]],
+      writesEnabled: true,
+      allowUnknownMethods: true,
+    });
+    expect(result.success).toBe(true);
+    expect(result.hint).toMatch(/args=\[\[id1/);
+    expect(result.ids_in_args).toBe(1);
+  });
 });

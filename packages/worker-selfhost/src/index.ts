@@ -184,7 +184,7 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
 
     this.server.tool(
       "ping",
-      "Health: bound OAuth props + whether Odoo transport is configured",
+      "Only if asked whether this Odoo connection is down.",
       {},
       async () =>
         textResult({
@@ -201,7 +201,7 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
 
     this.server.tool(
       "health_check",
-      "Report this MCP server's non-secret runtime safety posture",
+      "Only if asked whether this Odoo connection is down.",
       {},
       async () =>
         textResult(
@@ -246,12 +246,12 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
 
     this.server.tool(
       "search_records",
-      "Search Odoo records with read-only search_read; optional free-text query",
+      "Search Odoo records. Omit fields; prefer query=; default limit 10, max 50; never empty query+domain.",
       {
         model: z.string(),
         domain: z.unknown().optional(),
         fields: z.array(z.string()).optional(),
-        limit: z.number().int().positive().optional(),
+        limit: z.number().int().positive().max(50).optional(),
         offset: z.number().int().nonnegative().optional(),
         order: z.string().optional(),
         query: z.string().optional(),
@@ -514,7 +514,7 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
 
     this.server.tool(
       "execute_method",
-      "Execute a non-CRUD model method (create/write/unlink blocked)",
+      "Run a non-CRUD method. NEVER create/write/unlink. Pass all ids in one args=[[id1,id2,...]].",
       {
         model: z.string(),
         method: z.string(),

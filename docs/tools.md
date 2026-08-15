@@ -32,7 +32,7 @@ Every Odoo-bound hosted tool requires an explicit `instance` key (`list_instance
 
 | Tool | Purpose |
 |------|---------|
-| `search_records` | Domain search with limits |
+| `search_records` | Query or domain search. Omit `fields`. Default limit 10, max 50. Empty query+domain is rejected (`EMPTY_SEARCH`). |
 | `model_facts` | Model intent snapshot (search / write / domain / overview) |
 | `read_record` | Read records by id |
 | `build_domain` | Build Odoo domain from structured input |
@@ -95,7 +95,7 @@ Writes require host policy. Prefer **preview → validate → execute**. On host
 | Tool | Purpose |
 |------|---------|
 | `list_instances` | List workspace Odoo instances + status |
-| `search_across_instances` | Fan-out search (≤10 targets, concurrency 4) |
+| `search_across_instances` | Fan-out search (≤10 targets, concurrency 4). Same empty-filter reject and per-instance cap 50 as `search_records`. |
 | `aggregate_across_instances` | Fan-out aggregates with attribution |
 | `accounting_health_across_instances` | Receivables-style health across instances |
 

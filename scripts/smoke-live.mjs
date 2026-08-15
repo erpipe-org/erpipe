@@ -149,7 +149,7 @@ try {
 try {
   const r = await core.searchRecords(transport, {
     model: "res.partner",
-    domain: [],
+    domain: [["is_company", "=", true]],
     limit: 3,
   });
   if (r.success) {
@@ -166,7 +166,7 @@ try {
 try {
   const search = await core.searchRecords(transport, {
     model: "res.partner",
-    domain: [],
+    domain: [["is_company", "=", true]],
     fields: ["id", "name"],
     limit: 1,
   });

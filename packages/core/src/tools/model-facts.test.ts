@@ -117,6 +117,9 @@ describe("modelFacts", () => {
     const res = await modelFacts(t, { models: ["res.partner"], intent: "search" });
     expect(res.success).toBe(true);
     expect(res.resolve_source).toBe("explicit");
+    expect(typeof res.cache_key).toBe("string");
+    expect(String(res.cache_key)).toMatch(/^mf:[0-9a-f]{8}$/);
+    expect(String(res.reuse)).toMatch(/cache_key/);
     const models = res.models as { model: string; fields: { name: string }[] }[];
     expect(models[0]?.model).toBe("res.partner");
     expect(models[0]?.fields.some((f) => f.name === "name")).toBe(true);

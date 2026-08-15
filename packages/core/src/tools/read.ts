@@ -9,6 +9,8 @@ import {
   fieldsGet,
   normalizeDomainInput,
   resolveReadFields,
+  SEARCH_RECORDS_DEFAULT_LIMIT,
+  SEARCH_RECORDS_MAX_LIMIT,
   type ToolResult,
   validateModelName,
 } from "./helpers.js";
@@ -138,13 +140,32 @@ export async function searchRecords(
 ): Promise<ToolResult> {
   try {
     validateModelName(opts.model);
-    const limit = clampLimit(opts.limit ?? 10);
     const offset = opts.offset ?? 0;
     if (offset < 0) throw new OdooError("VALIDATION_ERROR", "offset must be >= 0");
 
-    let domain = normalizeDomainInput(opts.domain);
+    const queryText = opts.query != null ? String(opts.query).trim() : "";
+    const normalizedDomain = normalizeDomainInput(opts.domain);
+    if (!queryText && normalizedDomain.length === 0) {
+      return {
+        success: false,
+        tool: "search_records",
+        code: "EMPTY_SEARCH",
+        retryable: false,
+        error:
+          "search_records needs query= or a non-empty domain. An empty filter dumps the whole table.",
+        next_tool: "model_facts",
+        next_steps: [
+          "Prefer query='customer name' when field names are unknown.",
+          "Or call model_facts once, then pass a domain using only returned field names.",
+        ],
+      };
+    }
+
+    const requestedLimit = opts.limit;
+    const limit = clampLimit(opts.limit ?? SEARCH_RECORDS_DEFAULT_LIMIT, SEARCH_RECORDS_MAX_LIMIT);
+    let domain = normalizedDomain;
     let fieldsMeta: Record<string, unknown> | null = null;
-    if (opts.fields == null || (opts.query != null && String(opts.query).trim())) {
+    if (opts.fields == null || queryText) {
       try {
         fieldsMeta = await fieldsGet(transport, opts.model);
       } catch {
@@ -152,8 +173,8 @@ export async function searchRecords(
       }
     }
     let queryFieldsUsed: string[] | undefined;
-    if (opts.query != null && String(opts.query).trim()) {
-      const built = buildTextQueryDomain(String(opts.query), fieldsMeta);
+    if (queryText) {
+      const built = buildTextQueryDomain(queryText, fieldsMeta);
       domain = [...built.domain, ...domain];
       queryFieldsUsed = built.fieldsUsed;
     }
@@ -174,7 +195,17 @@ export async function searchRecords(
       result: list,
       smart_fields_applied: opts.fields == null,
       fields_used: resolved,
+      limit,
     };
+    if (
+      requestedLimit != null &&
+      Number.isFinite(requestedLimit) &&
+      requestedLimit > SEARCH_RECORDS_MAX_LIMIT
+    ) {
+      report.limit_capped = true;
+      report.requested_limit = requestedLimit;
+      report.hint = `limit capped to ${SEARCH_RECORDS_MAX_LIMIT}; omit fields unless you need extras.`;
+    }
     if (queryFieldsUsed) report.query_fields_used = queryFieldsUsed;
     return report;
   } catch (e) {
@@ -190,6 +221,7 @@ export async function searchRecords(
         next_steps: [
           "Call model_facts for this model once, then retry search_records using only returned field names.",
           "Do not chain list_models → get_model_fields.",
+          "Omit fields unless you need extras; keep limit ≤ 50.",
         ],
       };
     }

@@ -149,10 +149,39 @@ describe("searchRecords", () => {
     expect(res.smart_fields_applied).toBe(false);
   });
 
+  it("rejects empty query and domain", async () => {
+    const t = mockTransport({});
+    const res = await searchRecords(t, { model: "res.partner" });
+    expect(res.success).toBe(false);
+    expect(res.code).toBe("EMPTY_SEARCH");
+    expect(t.calls).toHaveLength(0);
+  });
+
+  it("caps limit above 50 and sets limit_capped", async () => {
+    const t = mockTransport({
+      search_read: (_model, kwargs) => {
+        expect(kwargs.limit).toBe(50);
+        return [{ id: 1, name: "Acme" }];
+      },
+      fields_get: () => ({ name: { type: "char" } }),
+    });
+    const res = await searchRecords(t, {
+      model: "res.partner",
+      domain: [["is_company", "=", true]],
+      fields: ["name"],
+      limit: 250,
+    });
+    expect(res.success).toBe(true);
+    expect(res.limit_capped).toBe(true);
+    expect(res.requested_limit).toBe(250);
+    expect(res.limit).toBe(50);
+  });
+
   it("rejects negative offset", async () => {
     const t = mockTransport({});
     const res = await searchRecords(t, {
       model: "res.partner",
+      domain: [["id", ">", 0]],
       offset: -1,
     });
     expect(res.success).toBe(false);

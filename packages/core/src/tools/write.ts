@@ -500,7 +500,13 @@ export async function executeMethod(
       opts.args ?? [],
       opts.kwargs ?? {},
     );
-    return { success: true, tool: "execute_method", result };
+    const idCount = countExecuteMethodIds(opts.args);
+    const report: ToolResult = { success: true, tool: "execute_method", result };
+    if (idCount === 1) {
+      report.hint = SINGLE_ID_METHOD_HINT;
+      report.ids_in_args = 1;
+    }
+    return report;
   } catch (e) {
     return fail("execute_method", e);
   }
@@ -513,3 +519,23 @@ export const PHASE3_TOOLS = [
   "chatter_post",
   "execute_method",
 ] as const;
+
+/** Count ids in execute_method args[0] (Odoo convention: [[id, ...]] or [id]). */
+export function countExecuteMethodIds(args: unknown[] | undefined): number | null {
+  if (!Array.isArray(args) || args.length === 0) return null;
+  const first = args[0];
+  if (Array.isArray(first)) {
+    if (first.length === 0) return 0;
+    const numeric = first.every(
+      (x) => typeof x === "number" || (typeof x === "string" && /^\d+$/.test(x)),
+    );
+    return numeric ? first.length : null;
+  }
+  if (typeof first === "number" || (typeof first === "string" && /^\d+$/.test(first))) {
+    return 1;
+  }
+  return null;
+}
+
+const SINGLE_ID_METHOD_HINT =
+  "Pass all target ids in one call: args=[[id1, id2, ...]]. Do not loop execute_method once per id.";

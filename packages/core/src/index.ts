@@ -77,6 +77,8 @@ export {
   fail,
   fieldsGet,
   MAX_SEARCH_LIMIT,
+  SEARCH_RECORDS_DEFAULT_LIMIT,
+  SEARCH_RECORDS_MAX_LIMIT,
   normalizeDomainInput,
   PREVIEW_SLICE_MED,
   resolveReadFields,
@@ -129,6 +131,7 @@ export {
 } from "./tools/reports.js";
 export {
   chatterPost,
+  countExecuteMethodIds,
   executeApprovedWrite,
   executeMethod,
   PHASE3_TOOLS,

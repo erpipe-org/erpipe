@@ -6,6 +6,9 @@ import type { OdooTransport } from "../transport/types.js";
 const MODEL_NAME_RE = /^[a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)*$/;
 
 export const MAX_SEARCH_LIMIT = 100;
+/** Agent search_records cap — smaller than aggregate/list_models. */
+export const SEARCH_RECORDS_MAX_LIMIT = 50;
+export const SEARCH_RECORDS_DEFAULT_LIMIT = 10;
 export const ABS_MAX_LIMIT = 500;
 /** Cap on bulk id reads when a tool must fan-out without a server-side limit. */
 export const BULK_READ_ID_CAP = 500;

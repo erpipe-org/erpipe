@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `search_records` requires a query or non-empty domain (`EMPTY_SEARCH` otherwise) and caps the page size at 50 (default 10).
+- `model_facts` returns a `cache_key` so agents can reuse the snapshot in the same session.
+- `execute_method` hints to pass every id in one `args=[[...]]` call instead of looping one id at a time.
 - Hosted HITL docs: after a write waits for owner approval, agents should poll for about 30 seconds instead of ending the conversation.
 
 ## [0.1.2] — 2026-08-14
