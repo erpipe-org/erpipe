@@ -1,7 +1,7 @@
 {
   "manifest": {
     "tier": "cloud-v1",
-    "tool_count": 23,
+    "tool_count": 26,
     "prompt_count": 7,
     "mode": "pure",
     "description": "Input-driven pure tools (no live Odoo). Tokens and diagnostic reports must match Python mcp-odoo on D14 surface."
@@ -30,7 +30,10 @@
       "generate_json2_payload",
       "upgrade_risk_report",
       "fit_gap_report",
-      "business_pack_report"
+      "business_pack_report",
+      "model_facts",
+      "read_attachment",
+      "render_report"
     ],
     "prompts": [
       "diagnose_failed_odoo_call",

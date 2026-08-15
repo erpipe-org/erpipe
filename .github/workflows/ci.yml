@@ -36,5 +36,9 @@ jobs:
       - name: Test
         run: npm test
 
+      # Surface parity vs the cloud-v1 corpus (needs dist/ from the build step).
+      - name: Parity (TS surface)
+        run: npm run parity:ts
+
       - name: Lint
         run: npm run lint

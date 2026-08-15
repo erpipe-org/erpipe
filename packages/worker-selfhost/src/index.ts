@@ -1,5 +1,5 @@
 /**
- * ERPipe self-host Worker — OAuth + /{slug}/mcp + Phase 1–4 tools (24) + 7 prompts.
+ * ERPipe self-host Worker — OAuth + /{slug}/mcp + 26 tools (25 phase + ping) + 7 prompts.
  */
 import OAuthProvider from "@cloudflare/workers-oauth-provider";
 import {
@@ -24,6 +24,7 @@ import {
   Json2Transport,
   listModels,
   MemoryApprovalStore,
+  modelFacts,
   type OdooTransport,
   PHASE1_TOOLS,
   PHASE2_TOOLS,
@@ -241,6 +242,24 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
       async (args) => {
         if (!transport) return noOdoo();
         return textResult(await getModelFields(transport, args));
+      },
+    );
+
+    this.server.tool(
+      "model_facts",
+      "Use once per model before structured search/write. Returns live fields. Prefer models=[technical names]. Never invent fields. Reuse cache_key this session.",
+      {
+        models: z.array(z.string()).optional(),
+        query: z.string().optional(),
+        intent: z.enum(["search", "write", "domain", "overview"]).optional(),
+        max_models: z.number().int().positive().optional(),
+        max_fields: z.number().int().positive().optional(),
+        field_names: z.array(z.string()).optional(),
+        include_relations: z.boolean().optional(),
+      },
+      async (args) => {
+        if (!transport) return noOdoo();
+        return textResult(await modelFacts(transport, args));
       },
     );
 

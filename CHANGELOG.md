@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Self-host worker now actually exposes `model_facts` — it was listed but not registered, so agents calling it got "unknown tool".
+- Cloud parity harness surface updated to the current 26-tool set (`npm run parity:ts` passes again; also runs in CI now).
+
 ### Changed
 
 - `search_records` requires a query or non-empty domain (`EMPTY_SEARCH` otherwise) and caps the page size at 50 (default 10).
