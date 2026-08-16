@@ -7,17 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
-
-- Self-host worker now actually exposes `model_facts` — it was listed but not registered, so agents calling it got "unknown tool".
-- Cloud parity harness surface updated to the current 26-tool set (`npm run parity:ts` passes again; also runs in CI now).
-
 ### Changed
 
+- Hosted workspace catalog is **41 tools** (adds per-user memory: `remember_episode`, `recall_memory`, `forget_memory`). Agents should recall similar cases without being asked, and remember only after a verified reusable fix.
 - `search_records` requires a query or non-empty domain (`EMPTY_SEARCH` otherwise) and caps the page size at 50 (default 10).
 - `model_facts` returns a `cache_key` so agents can reuse the snapshot in the same session.
 - `execute_method` hints to pass every id in one `args=[[...]]` call instead of looping one id at a time.
 - Hosted HITL docs: after a write waits for owner approval, agents should poll for about 30 seconds instead of ending the conversation.
+
+### Fixed
+
+- Self-host worker now actually exposes `model_facts` — it was listed but not registered, so agents calling it got "unknown tool".
+- Cloud parity harness surface updated to the current 26-tool set (`npm run parity:ts` passes again; also runs in CI now).
 
 ## [0.1.2] — 2026-08-14
 
