@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { MemoryApprovalStore } from "../approval/token";
 import { FieldPolicy } from "../field-policy";
+import { ModelAllowlist } from "../model-allowlist";
 import type { OdooTransport } from "../transport/types";
 import { executeApprovedWrite, executeMethod, previewWrite, validateWrite } from "./write";
 
@@ -21,6 +22,7 @@ function mockTransport(
       if (method === "create") return 42;
       if (method === "write") return true;
       if (method === "unlink") return true;
+      if (method === "get_param") return "https://odoo.example.com";
       return null;
     },
     async serverVersion() {
@@ -59,6 +61,7 @@ describe("write gate", () => {
     });
     expect(executed.success).toBe(true);
     expect(executed.result).toBe(42);
+    expect(executed.web_urls).toEqual(["https://odoo.example.com/odoo/res.partner/42"]);
 
     // second consume fails
     const again = await executeApprovedWrite(t, store, {
@@ -152,6 +155,30 @@ describe("write gate", () => {
     expect(transport.calls).toHaveLength(0);
   });
 
+  it("redirects search_read/search_count to search_records", async () => {
+    const transport = mockTransport();
+    const listed = await executeMethod(transport, {
+      model: "hr.employee",
+      method: "search_read",
+      writesEnabled: true,
+      allowUnknownMethods: true,
+    });
+    expect(listed).toMatchObject({
+      success: false,
+      code: "WRITE_GATE_DENIED",
+      next_tool: "search_records",
+    });
+    const counted = await executeMethod(transport, {
+      model: "hr.employee",
+      method: "search_count",
+      writesEnabled: true,
+      allowUnknownMethods: false,
+      allowedMethods: [],
+    });
+    expect(counted.next_tool).toBe("search_records");
+    expect(transport.calls).toHaveLength(0);
+  });
+
   it("redirects create/write/unlink to gated write path with next_tool", async () => {
     const transport = mockTransport();
     const result = await executeMethod(transport, {
@@ -181,5 +208,31 @@ describe("write gate", () => {
     expect(result.success).toBe(true);
     expect(result.hint).toMatch(/args=\[\[id1/);
     expect(result.ids_in_args).toBe(1);
+  });
+
+  it("denies preview/execute_method when the model allowlist blocks the op", async () => {
+    const allow = ModelAllowlist.fromDoc({
+      models: [{ model: "res.partner", read: true }],
+    });
+    const preview = await previewWrite({
+      instance: "east",
+      model: "res.partner",
+      operation: "create",
+      values: { name: "X" },
+      modelAllowlist: allow,
+    });
+    expect(preview.success).toBe(false);
+    expect(preview.code).toBe("MODEL_ALLOWLIST_DENIED");
+
+    const t = mockTransport();
+    const method = await executeMethod(t, {
+      model: "sale.order",
+      method: "action_confirm",
+      allowUnknownMethods: true,
+      modelAllowlist: allow,
+    });
+    expect(method.success).toBe(false);
+    expect(method.code).toBe("MODEL_ALLOWLIST_DENIED");
+    expect(t.calls).toHaveLength(0);
   });
 });

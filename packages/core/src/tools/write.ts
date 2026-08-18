@@ -13,6 +13,8 @@ import {
 } from "../approval/token.js";
 import { OdooError } from "../errors.js";
 import { FieldPolicy } from "../field-policy.js";
+import { type ModelAllowlist, type ModelOp, modelOpDenied } from "../model-allowlist.js";
+import { attachOdooWebUrls } from "../odoo-web-url.js";
 import type { OdooTransport } from "../transport/types.js";
 import { fail as failBase, fieldsGet, type ToolResult, validateModelName } from "./helpers.js";
 
@@ -20,6 +22,11 @@ export type { ToolResult };
 
 function fail(tool: string, error: unknown): ToolResult {
   return failBase(error, tool);
+}
+
+function writeOp(operation: string): ModelOp | null {
+  if (operation === "create" || operation === "write" || operation === "unlink") return operation;
+  return null;
 }
 
 async function hashFieldsGet(fields: Record<string, unknown>): Promise<string> {
@@ -65,6 +72,7 @@ export async function previewWrite(opts: {
   record_ids?: number[] | null;
   context?: Record<string, unknown> | null;
   instance: string;
+  modelAllowlist?: ModelAllowlist;
 }): Promise<ToolResult> {
   try {
     if (!opts.instance.trim()) throw new Error("instance is required for write approval");
@@ -73,6 +81,11 @@ export async function previewWrite(opts: {
     const operation = String(opts.operation ?? "")
       .trim()
       .toLowerCase();
+    const op = writeOp(operation);
+    if (op) {
+      const denied = modelOpDenied(opts.modelAllowlist, opts.model, op);
+      if (denied) return { ...denied, tool: "preview_write" };
+    }
     if (!WRITE_OPERATIONS.has(operation)) {
       issues.push({
         code: "unsupported_write_operation",
@@ -179,6 +192,7 @@ export async function validateWrite(
     fieldPolicy?: FieldPolicy;
     fieldPolicyVersion?: number;
     use_live_metadata?: boolean;
+    modelAllowlist?: ModelAllowlist;
   },
 ): Promise<ToolResult> {
   try {
@@ -289,6 +303,7 @@ export async function executeApprovedWrite(
     confirm?: boolean;
     writesEnabled?: boolean;
     fieldPolicy?: FieldPolicy;
+    modelAllowlist?: ModelAllowlist;
   },
 ): Promise<ToolResult> {
   try {
@@ -334,6 +349,11 @@ export async function executeApprovedWrite(
     // Re-check field policy at execute (defense in depth)
     const policy = opts.fieldPolicy ?? new FieldPolicy();
     const instance = stored.instance;
+    const executeOp = writeOp(stored.operation);
+    if (executeOp) {
+      const denied = modelOpDenied(opts.modelAllowlist, stored.model, executeOp);
+      if (denied) return { ...denied, tool: "execute_approved_write" };
+    }
     if (stored.values && Object.keys(stored.values).length) {
       const block = policy.checkWriteValues(instance, stored.model, stored.values);
       if (block) {
@@ -377,7 +397,7 @@ export async function executeApprovedWrite(
       };
     }
 
-    return {
+    const payload: ToolResult = {
       success: true,
       tool: "execute_approved_write",
       operation: op,
@@ -385,6 +405,8 @@ export async function executeApprovedWrite(
       result,
       outcome: "executed",
     };
+    await attachOdooWebUrls(transport, payload, op, stored.model, stored.record_ids, result);
+    return payload;
   } catch (e) {
     // Ambiguous network failures should be treated as unknown by caller;
     // here we surface as error (no auto-retry).
@@ -400,6 +422,7 @@ export async function chatterPost(
     record_id: number;
     body: string;
     writesEnabled?: boolean;
+    modelAllowlist?: ModelAllowlist;
   },
 ): Promise<ToolResult> {
   try {
@@ -412,6 +435,8 @@ export async function chatterPost(
       };
     }
     validateModelName(opts.model);
+    const denied = modelOpDenied(opts.modelAllowlist, opts.model, "write");
+    if (denied) return { ...denied, tool: "chatter_post" };
     if (opts.record_id < 1) {
       throw new OdooError("VALIDATION_ERROR", "record_id must be > 0");
     }
@@ -436,11 +461,36 @@ export async function executeMethod(
     writesEnabled?: boolean;
     allowUnknownMethods?: boolean;
     allowedMethods?: string[]; // "model.method" entries
+    modelAllowlist?: ModelAllowlist;
   },
 ): Promise<ToolResult> {
   try {
     validateModelName(opts.model);
+    const denied = modelOpDenied(opts.modelAllowlist, opts.model, "method");
+    if (denied) return { ...denied, tool: "execute_method" };
     const method = opts.method;
+    const ormRead = new Set(["search", "search_read", "search_count", "read", "name_search", "fields_get"]);
+    if (ormRead.has(method)) {
+      const next_tool =
+        method === "read" ? "read_record" : method === "fields_get" ? "model_facts" : "search_records";
+      return {
+        success: false,
+        tool: "execute_method",
+        code: "WRITE_GATE_DENIED",
+        error: `Do not call ${method} via execute_method. Use ${next_tool}.`,
+        next_tool,
+        next_steps:
+          next_tool === "search_records"
+            ? [
+                "search_records({ instance, model, query }) to list rows",
+                "Read visible_count for a total — do not execute_method search_count",
+                "aggregate_records needs group_by from model_facts (stored fields only)",
+              ]
+            : next_tool === "read_record"
+              ? ["read_record({ instance, model, record_id })"]
+              : ["model_facts({ models: [model], intent: 'search' | 'write' })"],
+      };
+    }
     const destructive = new Set(["create", "write", "unlink"]);
     if (destructive.has(method)) {
       const operation = method === "unlink" ? "unlink" : method === "write" ? "write" : "create";
