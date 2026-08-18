@@ -154,7 +154,9 @@ describe("aggregateRecords", () => {
     });
     expect(res.success).toBe(false);
     expect(res.error).toBe("group_by must include at least one field");
-    expect(res.hint).toContain("search_count");
+    expect(res.hint).toContain("visible_count");
+    expect(res.hint).toContain("diagnose_access");
+    expect(res.hint).not.toContain("search_records and read visible_count");
     expect(res.hint).toContain("search_records");
   });
 

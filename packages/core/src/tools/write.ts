@@ -472,23 +472,38 @@ export async function executeMethod(
     const ormRead = new Set(["search", "search_read", "search_count", "read", "name_search", "fields_get"]);
     if (ormRead.has(method)) {
       const next_tool =
-        method === "read" ? "read_record" : method === "fields_get" ? "model_facts" : "search_records";
+        method === "read"
+          ? "read_record"
+          : method === "fields_get"
+            ? "model_facts"
+            : method === "search_count"
+              ? "diagnose_access"
+              : "search_records";
       return {
         success: false,
         tool: "execute_method",
         code: "WRITE_GATE_DENIED",
-        error: `Do not call ${method} via execute_method. Use ${next_tool}.`,
+        error:
+          method === "search_count"
+            ? "Do not call search_count via execute_method. Use diagnose_access and read visible_count. search_records.count is the page size (max 50), not the total."
+            : `Do not call ${method} via execute_method. Use ${next_tool}.`,
         next_tool,
         next_steps:
-          next_tool === "search_records"
+          next_tool === "diagnose_access"
             ? [
-                "search_records({ instance, model, query }) to list rows",
-                "Read visible_count for a total — do not execute_method search_count",
+                "diagnose_access({ instance, model, domain? }) and read visible_count",
+                "search_records lists a page (count ≤ 50); it is not a total",
                 "aggregate_records needs group_by from model_facts (stored fields only)",
               ]
-            : next_tool === "read_record"
-              ? ["read_record({ instance, model, record_id })"]
-              : ["model_facts({ models: [model], intent: 'search' | 'write' })"],
+            : next_tool === "search_records"
+              ? [
+                  "search_records({ instance, model, query }) to list rows",
+                  "For a total, diagnose_access.visible_count — not search_records.count",
+                  "aggregate_records needs group_by from model_facts (stored fields only)",
+                ]
+              : next_tool === "read_record"
+                ? ["read_record({ instance, model, record_id })"]
+                : ["model_facts({ models: [model], intent: 'search' | 'write' })"],
       };
     }
     const destructive = new Set(["create", "write", "unlink"]);

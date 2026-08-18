@@ -155,7 +155,7 @@ describe("write gate", () => {
     expect(transport.calls).toHaveLength(0);
   });
 
-  it("redirects search_read/search_count to search_records", async () => {
+  it("redirects search_read to search_records and search_count to diagnose_access", async () => {
     const transport = mockTransport();
     const listed = await executeMethod(transport, {
       model: "hr.employee",
@@ -175,7 +175,8 @@ describe("write gate", () => {
       allowUnknownMethods: false,
       allowedMethods: [],
     });
-    expect(counted.next_tool).toBe("search_records");
+    expect(counted.next_tool).toBe("diagnose_access");
+    expect(String(counted.error)).toMatch(/visible_count/);
     expect(transport.calls).toHaveLength(0);
   });
 

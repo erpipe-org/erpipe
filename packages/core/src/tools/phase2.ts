@@ -163,7 +163,7 @@ export async function aggregateRecords(
       throw new OdooError(
         "VALIDATION_ERROR",
         "group_by must include at least one field",
-        'Aggregate needs at least one group_by field (e.g. ["state"]); use search_count for a plain total or search_records to list rows.',
+        'Aggregate needs at least one group_by field from model_facts (stored fields only). For a plain total use diagnose_access and read visible_count — do not call execute_method search_count or treat search_records.count as a total (page size, max 50).',
       );
     }
     const offset = opts.offset ?? 0;
