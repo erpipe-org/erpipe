@@ -4,24 +4,24 @@
 [![npm @erpipe/core](https://img.shields.io/npm/v/@erpipe/core.svg)](https://www.npmjs.com/package/@erpipe/core)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Node](https://img.shields.io/badge/node-%3E%3D20-brightgreen)](package.json)
-[![Hosted: free v1](https://img.shields.io/badge/hosted-free_v1-00a99d.svg)](https://mcp.erpipe.com/)
-[![Hosted product](https://img.shields.io/badge/hosted-mcp.erpipe.com-e63973.svg)](https://mcp.erpipe.com/)
+[![Hosted: free v1](https://img.shields.io/badge/hosted-free_v1-00a99d.svg)](https://erpipe.com/)
+[![Hosted product](https://img.shields.io/badge/product-erpipe.com-e63973.svg)](https://erpipe.com/)
 
 Open-source **TypeScript** building blocks for **remote MCP** access to [Odoo](https://www.odoo.com/).
 
 | | |
 |--|--|
 | **This repo (MIT)** | Tool logic, transports, single-tenant self-host Worker example |
-| **Hosted product** | Multi-tenant control plane + dashboard — [mcp.erpipe.com](https://mcp.erpipe.com) (separate private repo) |
+| **Hosted product** | Multi-tenant control plane + dashboard — [erpipe.com](https://erpipe.com/) (separate private repo). MCP endpoint: `https://mcp.erpipe.com/mcp` |
 
-**Try it (real Odoo only):** [create a free v1 workspace](https://mcp.erpipe.com/), add one or more HTTPS Odoo instances, then connect ChatGPT, Codex CLI, Claude Code, Gemini CLI, Antigravity CLI, or Grok to the shared endpoint `https://mcp.erpipe.com/mcp`. Follow the [human setup recipe or copy a prompt for your AI agent](https://erpipe.com/docs/connector). There is no shared public sandbox.
+**Try it (real Odoo only):** [create a free v1 workspace](https://erpipe.com/app/login), add one or more HTTPS Odoo instances, then connect ChatGPT, Codex CLI, Claude Code, Gemini CLI, Antigravity CLI, or Grok to the shared endpoint `https://mcp.erpipe.com/mcp`. Follow the [human setup recipe or copy a prompt for your AI agent](https://erpipe.com/docs/connector). There is no shared public sandbox.
 
 ## Why
 
 - Talk to Odoo from ChatGPT, Codex CLI, Claude Code, Gemini CLI, Antigravity CLI, Grok, Cursor, and custom MCP agents over a stable URL shape
 - Workers-safe XML-RPC + JSON-2 transports
 - **Gated writes** (preview → approve → execute) with field policy
-- Shared **26-tool + 7-prompt** core surface in `@erpipe/core` (D14 parity set of 23 plus `model_facts`, `read_attachment`, `render_report`) — hosted workspace is **41 tools** (multi-instance, lifecycle, webhook events, per-user memory, `ping`) — see [docs/tools.md](docs/tools.md)
+- Shared **27-tool + 7-prompt** core surface in `@erpipe/core` (D14 parity set of 23 plus `model_facts`, `read_attachment`, `render_report`, `get_current_context`) — hosted workspace is **43 tools** (multi-instance, lifecycle, webhook events, per-user memory, named verbs, `ping`) — see [docs/tools.md](docs/tools.md)
 
 ## Status
 
@@ -29,8 +29,8 @@ Open-source **TypeScript** building blocks for **remote MCP** access to [Odoo](h
 |-----------|--------|
 | Hosted workspace `/mcp` contract | Implemented in the private cloud control plane |
 | Self-host `/{slug}/mcp` example | Proven — see [SPIKE.md](SPIKE.md) |
-| Core surface | **26 tools + 7 prompts + 4 resources** in `@erpipe/core` |
-| Hosted surface | **41 tools + 7 prompts** at `mcp.erpipe.com/mcp` |
+| Core surface | **27 tools + 7 prompts + 5 resources** in `@erpipe/core` |
+| Hosted surface | **43 tools + 7 prompts** at `mcp.erpipe.com/mcp` |
 | Pure parity harness | `npm run parity` — [PARITY.md](PARITY.md) |
 | Live smoke (Odoo 16–19) | `npm run smoke:live` — [SMOKE.md](SMOKE.md) |
 
@@ -102,7 +102,7 @@ npm run deploy:selfhost
 | **Hosted product** | `https://mcp.erpipe.com/mcp` | One workspace OAuth app; Odoo-bound tools require an explicit `instance` key (`list_instances` to discover). |
 | **Self-host example** | `https://<host>/{connection_slug}/mcp` | Single-tenant Worker demo in `@erpipe/worker-selfhost`. |
 
-Hosted setup: [mcp.erpipe.com/docs/connector](https://mcp.erpipe.com/docs/connector) · compatibility: [erpipe.com/compatibility](https://erpipe.com/compatibility)
+Hosted setup: [erpipe.com/docs/connector](https://erpipe.com/docs/connector) · compatibility: [erpipe.com/compatibility](https://erpipe.com/compatibility)
 
 Reserved path segments (never use as a self-host connection id): `authorize`, `token`, `register`, `mcp`, `sse`, `.well-known`, `assets`, `health`, `app`, `admin`.
 
