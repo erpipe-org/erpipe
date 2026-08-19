@@ -1,10 +1,10 @@
 {
   "name": "@erpipe/core",
   "version": "0.1.2",
-  "description": "ERPipe core — Odoo MCP tools, transports, field policy (Workers-free). Hosted: mcp.erpipe.com",
+  "description": "ERPipe core — Odoo MCP tools, transports, field policy (Workers-free). Hosted product: https://erpipe.com/",
   "license": "MIT",
   "author": "Lê Anh Tuấn <justin.le.1105@gmail.com>",
-  "homepage": "https://mcp.erpipe.com/",
+  "homepage": "https://erpipe.com/",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/erpipe-org/erpipe.git",

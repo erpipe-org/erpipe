@@ -2,10 +2,10 @@
   "name": "erpipe",
   "version": "0.1.0",
   "private": true,
-  "description": "ERPipe — open-core TypeScript MCP for Odoo. Hosted free product: https://mcp.erpipe.com",
+  "description": "ERPipe — open-core TypeScript MCP for Odoo. Hosted product: https://erpipe.com/ — MCP: https://mcp.erpipe.com/mcp",
   "license": "MIT",
   "author": "Lê Anh Tuấn <justin.le.1105@gmail.com>",
-  "homepage": "https://mcp.erpipe.com/",
+  "homepage": "https://erpipe.com/",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/erpipe-org/erpipe.git"

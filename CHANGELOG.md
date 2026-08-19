@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Package `homepage` now points at the hosted product (`https://erpipe.com/`). The MCP endpoint stays `https://mcp.erpipe.com/mcp`.
+
 - Hosted workspace catalog is **43 tools** (adds per-user memory: `remember_episode`, `recall_memory`, `forget_memory`, plus named verbs / HITL poll / events / lifecycle already on the hosted surface). Public list: https://erpipe.com/tools . Agents should recall similar cases without being asked, and remember only after a verified reusable fix.
 - `search_records` requires a query or non-empty domain (`EMPTY_SEARCH` otherwise) and caps the page size at 50 (default 10).
 - `model_facts` returns a `cache_key` so agents can reuse the snapshot in the same session.
