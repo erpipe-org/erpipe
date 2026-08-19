@@ -18,10 +18,13 @@ const DEFAULT_TIMEOUT = 30_000;
 const DEFAULT_MAX_BYTES = 8 * 1024 * 1024;
 
 /** Origin+path only — Access login URLs carry tokens in the query. */
-export function summarizeJson2RedirectLocation(location: string | null): string {
+export function summarizeJson2RedirectLocation(
+  location: string | null,
+  baseUrl?: string,
+): string {
   if (!location) return "";
   try {
-    const u = new URL(location, "https://invalid.invalid");
+    const u = new URL(location, baseUrl || "https://invalid.invalid");
     const host = u.hostname.toLowerCase();
     if (host.endsWith("cloudflareaccess.com") || u.pathname.includes("/cdn-cgi/access/")) {
       return " to Cloudflare Access login";
@@ -45,7 +48,7 @@ export function json2HttpFailure(
     );
   }
   if (status >= 300 && status < 400) {
-    const dest = summarizeJson2RedirectLocation(location);
+    const dest = summarizeJson2RedirectLocation(location, url);
     return new OdooError(
       "TRANSPORT_ERROR",
       `JSON-2 ${url} HTTP ${status} redirect${dest} (redirects are not followed). The host may be login, SSO, or Cloudflare Access — check the Odoo URL or allow JSON-2/XML-RPC without a browser login.`,
@@ -187,6 +190,10 @@ export class Json2Transport implements OdooTransport {
         signal: controller.signal,
         redirect: "manual",
       });
+      if (res.status >= 300 && res.status < 400) {
+        await res.body?.cancel();
+        throw json2HttpFailure(url, res.status, res.headers.get("location"), "");
+      }
       const buf = await readBodyCapped(res, this.maxResponseBytes);
       const text = new TextDecoder().decode(buf);
       if (!res.ok) {

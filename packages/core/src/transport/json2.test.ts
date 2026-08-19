@@ -57,4 +57,15 @@ describe("json2HttpFailure", () => {
       " to https://odoo.example.com/web/login",
     );
   });
+
+  it("resolves a relative Location against the request URL", () => {
+    const err = json2HttpFailure(
+      "https://odoo.example.com/json/2/res.partner/search_read",
+      302,
+      "/web/login?db=secret",
+      "<html>ignored</html>",
+    );
+    expect(err.message).toContain(" to https://odoo.example.com/web/login");
+    expect(err.message).not.toContain("secret");
+  });
 });
