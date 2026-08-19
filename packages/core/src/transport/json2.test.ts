@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { OdooError } from "../errors";
-import { buildJson2Payload } from "./json2";
+import { buildJson2Payload, json2HttpFailure, summarizeJson2RedirectLocation } from "./json2";
 
 describe("buildJson2Payload", () => {
   it("maps search_read positionals", () => {
@@ -31,5 +31,30 @@ describe("buildJson2Payload", () => {
 
   it("rejects duplicate kwargs", () => {
     expect(() => buildJson2Payload("search", [[]], { domain: [] })).toThrow(/both positionally/);
+  });
+});
+
+describe("json2HttpFailure", () => {
+  it("describes a 302 without dumping HTML or Access query tokens", () => {
+    const loc =
+      "https://example.cloudflareaccess.com/cdn-cgi/access/login/odoo.example.com?meta=SECRET";
+    expect(summarizeJson2RedirectLocation(loc)).toBe(" to Cloudflare Access login");
+    const err = json2HttpFailure(
+      "https://odoo.example.com/json/2/res.partner/search_read",
+      302,
+      loc,
+      "<html>login wall</html>",
+    );
+    expect(err).toBeInstanceOf(OdooError);
+    expect(err.code).toBe("TRANSPORT_ERROR");
+    expect(err.message).toContain("HTTP 302 redirect to Cloudflare Access login");
+    expect(err.message).not.toContain("SECRET");
+    expect(err.message).not.toContain("<html>");
+  });
+
+  it("keeps origin and path for ordinary redirects", () => {
+    expect(summarizeJson2RedirectLocation("https://odoo.example.com/web/login?db=x")).toBe(
+      " to https://odoo.example.com/web/login",
+    );
   });
 });

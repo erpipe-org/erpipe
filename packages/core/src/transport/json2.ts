@@ -17,6 +17,46 @@ export type Json2Config = {
 const DEFAULT_TIMEOUT = 30_000;
 const DEFAULT_MAX_BYTES = 8 * 1024 * 1024;
 
+/** Origin+path only — Access login URLs carry tokens in the query. */
+export function summarizeJson2RedirectLocation(location: string | null): string {
+  if (!location) return "";
+  try {
+    const u = new URL(location, "https://invalid.invalid");
+    const host = u.hostname.toLowerCase();
+    if (host.endsWith("cloudflareaccess.com") || u.pathname.includes("/cdn-cgi/access/")) {
+      return " to Cloudflare Access login";
+    }
+    return ` to ${u.origin}${u.pathname}`;
+  } catch {
+    return "";
+  }
+}
+
+export function json2HttpFailure(
+  url: string,
+  status: number,
+  location: string | null,
+  bodyText: string,
+): OdooError {
+  if (status === 401 || status === 403) {
+    return new OdooError(
+      "AUTH_FAILED",
+      `JSON-2 ${url} failed HTTP ${status}: ${bodyText.slice(0, 500)}`,
+    );
+  }
+  if (status >= 300 && status < 400) {
+    const dest = summarizeJson2RedirectLocation(location);
+    return new OdooError(
+      "TRANSPORT_ERROR",
+      `JSON-2 ${url} HTTP ${status} redirect${dest} (redirects are not followed). The host may be login, SSO, or Cloudflare Access — check the Odoo URL or allow JSON-2/XML-RPC without a browser login.`,
+    );
+  }
+  return new OdooError(
+    "TRANSPORT_ERROR",
+    `JSON-2 ${url} failed HTTP ${status}: ${bodyText.slice(0, 500)}`,
+  );
+}
+
 export function buildJson2Payload(
   method: string,
   args: unknown[],
@@ -150,10 +190,7 @@ export class Json2Transport implements OdooTransport {
       const buf = await readBodyCapped(res, this.maxResponseBytes);
       const text = new TextDecoder().decode(buf);
       if (!res.ok) {
-        throw new OdooError(
-          res.status === 401 || res.status === 403 ? "AUTH_FAILED" : "TRANSPORT_ERROR",
-          `JSON-2 ${url} failed HTTP ${res.status}: ${text.slice(0, 500)}`,
-        );
+        throw json2HttpFailure(url, res.status, res.headers.get("location"), text);
       }
       if (!text) return null;
       try {

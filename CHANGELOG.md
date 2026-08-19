@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- JSON-2 HTTP 3xx now reports the redirect target (Cloudflare Access / login) instead of dumping HTML.
 - Self-host worker now actually exposes `model_facts` — it was listed but not registered, so agents calling it got "unknown tool".
 - Cloud parity harness surface updated to the current 26-tool set (`npm run parity:ts` passes again; also runs in CI now).
 
