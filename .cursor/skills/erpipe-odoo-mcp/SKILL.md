@@ -23,7 +23,7 @@ description: >-
 3. Do **not** `ping` / `health_check` unless the user asks if the connection is down.
 4. `model_facts({ models, intent })` once per model before a structured domain or write. Reuse `cache_key`. Never invent field names. Do not start with `list_models` / `get_model_fields` / `schema_catalog`.
 5. `search_records`: omit `fields`; prefer `query=` when unsure; default limit 10, max 50; **never** empty query+domain.
-6. Writes: `preview_write` → `validate_write` → `execute_approved_write(confirm=true)`. Never `execute_method` for create/write/unlink.
+6. Writes: `preview_write` → `validate_write` → `execute_approved_write(confirm=true)`. Never `execute_method` for create/write/unlink. Write `context.erpipe_rationale` in the user's language; set `context.erpipe_locale` to `vi` or `en` (presentation-only, not sent to Odoo).
 7. HITL pending: tell the user to Approve now; keep the same approval object; sleep 5–10s; poll `get_write_approval_status`. Do not end the chat.
 8. `execute_method`: pass all ids in one call `args=[[id1,id2,...]]`.
 9. `remember_episode` at most once after a verified reusable fix; use returned `audit_event_id` values as `source_event_ids`; skip if none. Never store raw Odoo/credentials, trivia, secrets, or one-off lookups.
