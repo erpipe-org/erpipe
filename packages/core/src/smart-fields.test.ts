@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildTextQueryDomain, rankRelevantFields, selectSmartFields } from "./smart-fields";
+import { buildTextQueryDomain, isSensitiveFieldName, rankRelevantFields, selectSmartFields } from "./smart-fields";
 
 const meta = {
   id: { type: "integer" },
@@ -22,6 +22,35 @@ describe("selectSmartFields", () => {
     expect(fields).not.toContain("create_uid");
     expect(fields).not.toContain("binary_field");
     expect(fields).not.toContain("unstored");
+  });
+
+  it("drops credential-like names unless they are forced", () => {
+    const fields = selectSmartFields(
+      {
+        ...meta,
+        password: { type: "char" },
+        api_token: { type: "char" },
+        oauth_access_token: { type: "char" },
+        secretary_name: { type: "char", searchable: true },
+      },
+      15,
+    );
+    expect(fields).not.toContain("password");
+    expect(fields).not.toContain("api_token");
+    expect(fields).not.toContain("oauth_access_token");
+    expect(fields).toContain("secretary_name");
+    expect(selectSmartFields({ password: { type: "char" } }, 5, ["password"])).toContain("password");
+  });
+});
+
+describe("isSensitiveFieldName", () => {
+  it("matches whole segments, not substrings", () => {
+    expect(isSensitiveFieldName("password")).toBe(true);
+    expect(isSensitiveFieldName("new_password")).toBe(true);
+    expect(isSensitiveFieldName("api_key")).toBe(true);
+    expect(isSensitiveFieldName("private_key")).toBe(true);
+    expect(isSensitiveFieldName("secretary_name")).toBe(false);
+    expect(isSensitiveFieldName("login")).toBe(false);
   });
 });
 

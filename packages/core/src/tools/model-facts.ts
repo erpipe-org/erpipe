@@ -4,7 +4,8 @@
  */
 
 import { isOdooError, OdooError } from "../errors.js";
-import { rankRelevantFields } from "../smart-fields.js";
+import { type ModelAllowlist, modelOpDenied } from "../model-allowlist.js";
+import { isSensitiveFieldName, rankRelevantFields } from "../smart-fields.js";
 import type { OdooTransport } from "../transport/types.js";
 import { clampLimit, fail, fieldsGet, type ToolResult, validateModelName } from "./helpers.js";
 
@@ -147,7 +148,9 @@ export function compactFieldsGet(
       for (const [name, raw] of Object.entries(fieldsMetadata)) {
         if (!raw || typeof raw !== "object") continue;
         const meta = raw as Record<string, unknown>;
-        if (meta.required && !meta.readonly && !names.includes(name)) required.push(name);
+        if (meta.required && !meta.readonly && !names.includes(name) && !isSensitiveFieldName(name)) {
+          required.push(name);
+        }
       }
       names = [...required, ...names].filter((n, i, a) => a.indexOf(n) === i).slice(0, maxFields);
     }
@@ -367,6 +370,7 @@ export async function modelFacts(
     max_fields?: number;
     field_names?: string[] | null;
     include_relations?: boolean;
+    modelAllowlist?: ModelAllowlist;
   } = {},
 ): Promise<ToolResult> {
   const started = Date.now();
@@ -391,6 +395,10 @@ export async function modelFacts(
 
     if (opts.models?.length) {
       for (const m of opts.models) validateModelName(m);
+      for (const m of opts.models) {
+        const denied = modelOpDenied(opts.modelAllowlist, m, "read");
+        if (denied) return { ...denied, tool: "model_facts" };
+      }
       targets = opts.models.slice(0, maxModels).map((model) => ({ model }));
       resolveSource = "explicit";
     } else if (opts.query?.trim()) {
@@ -427,6 +435,20 @@ export async function modelFacts(
         resolve_source: resolveSource,
         next_steps: nextStepsForCode(code),
       };
+    }
+
+    if (opts.modelAllowlist && !opts.modelAllowlist.isOpen()) {
+      targets = targets.filter((t) => opts.modelAllowlist!.allows(t.model, "read"));
+      if (!targets.length) {
+        return {
+          success: false,
+          tool: "model_facts",
+          code: "MODEL_ALLOWLIST_DENIED",
+          retryable: false,
+          error: "No models matched the connection model allowlist.",
+          next_steps: ["Pass models=[...] that are listed on this connection."],
+        };
+      }
     }
 
     const modelsOut: Record<string, unknown>[] = [];

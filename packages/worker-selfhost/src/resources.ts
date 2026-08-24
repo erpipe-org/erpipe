@@ -1,6 +1,7 @@
 import {
   CLOUD_V1_RESOURCES,
   type FieldPolicy,
+  type ModelAllowlist,
   type OdooTransport,
   readCloudV1Resource,
 } from "@erpipe/core";
@@ -15,6 +16,7 @@ export function registerResources(
   server: McpServer,
   transport: OdooTransport | null,
   fieldPolicy: FieldPolicy,
+  modelAllowlist?: ModelAllowlist,
 ): void {
   const read = async (uri: URL) => ({
     contents: [
@@ -24,6 +26,7 @@ export function registerResources(
         text: await readCloudV1Resource(uri, {
           transport,
           fieldPolicy,
+          modelAllowlist,
           instance: "default",
         }),
       },

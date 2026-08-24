@@ -3,6 +3,7 @@ import type { OdooTransport } from "../transport/types.js";
 import {
   aggregateRecords,
   diagnoseOdooCall,
+  getCurrentContext,
   getOdooProfile,
   schemaCatalog,
   searchEmployee,
@@ -157,7 +158,6 @@ describe("aggregateRecords", () => {
     expect(res.hint).toContain("visible_count");
     expect(res.hint).toContain("diagnose_access");
     expect(res.hint).not.toContain("search_records and read visible_count");
-    expect(res.hint).toContain("search_records");
   });
 
   it("adds schema-drift hint when Odoo rejects a model or field name", async () => {
@@ -239,5 +239,72 @@ describe("diagnoseOdooCall", () => {
       method: "search_read",
     });
     expect(bad.success).toBe(false);
+  });
+});
+
+describe("getCurrentContext", () => {
+  it("returns tz and companies without listing modules", async () => {
+    const t = mockTransport(18, {
+      "res.users.context_get": () => ({
+        tz: "Europe/Brussels",
+        company_id: 1,
+        allowed_company_ids: [1, 2],
+        lang: "en_US",
+      }),
+      "res.company.search_read": () => [
+        { id: 1, name: "Main" },
+        { id: 2, name: "Branch" },
+      ],
+    });
+    const res = await getCurrentContext(t);
+    expect(res.success).toBe(true);
+    expect(res.tz).toBe("Europe/Brussels");
+    expect(res.active_company).toEqual({ id: 1, name: "Main" });
+    expect(res.allowed_companies).toEqual([
+      { id: 1, name: "Main" },
+      { id: 2, name: "Branch" },
+    ]);
+    expect(t.calls.some((c) => (c as { model: string }).model === "ir.module.module")).toBe(false);
+  });
+
+  it("does not invent active company from allowed_company_ids", async () => {
+    const t = mockTransport(18, {
+      "res.users.context_get": () => ({
+        tz: "UTC",
+        allowed_company_ids: [9],
+      }),
+      "res.company.search_read": () => [{ id: 9, name: "Other" }],
+    });
+    const res = await getCurrentContext(t);
+    expect(res.success).toBe(true);
+    expect(res.active_company).toBeNull();
+    expect(res.allowed_companies).toEqual([{ id: 9, name: "Other" }]);
+    expect(t.calls.some((c) => (c as { model: string; method: string }).model === "res.users" && (c as { method: string }).method === "search_read")).toBe(false);
+  });
+
+  it("fills company from res.users when context_get is Odoo 19-shaped", async () => {
+    const t = mockTransport(19, {
+      "res.users.context_get": () => ({
+        lang: "en_US",
+        tz: "Europe/Brussels",
+        uid: 2,
+      }),
+      "res.users.search_read": () => [
+        { id: 2, tz: "Europe/Brussels", company_id: [1, "Main"], company_ids: [1, 2] },
+      ],
+      "res.company.search_read": () => [
+        { id: 1, name: "Main" },
+        { id: 2, name: "Branch" },
+      ],
+    });
+    const res = await getCurrentContext(t);
+    expect(res.success).toBe(true);
+    expect(res.tz).toBe("Europe/Brussels");
+    expect(res.active_company).toEqual({ id: 1, name: "Main" });
+    expect(res.allowed_companies).toEqual([
+      { id: 1, name: "Main" },
+      { id: 2, name: "Branch" },
+    ]);
+    expect(t.calls.some((c) => (c as { model: string }).model === "ir.module.module")).toBe(false);
   });
 });

@@ -35,6 +35,21 @@ export {
 export { isOdooError, OdooError, type OdooErrorCode } from "./errors.js";
 export { FieldPolicy, type FieldPolicyDoc } from "./field-policy.js";
 export {
+  ModelAllowlist,
+  modelOpDenied,
+  type ModelAllowlistDenial,
+  type ModelAllowlistDoc,
+  type ModelAllowlistEntry,
+  type ModelOp,
+} from "./model-allowlist.js";
+export {
+  attachOdooWebUrls,
+  fetchWebBaseUrl,
+  joinOdooWebRecordUrl,
+  odooWebRecordUrls,
+  recordIdsFromWriteResult,
+} from "./odoo-web-url.js";
+export {
   addCloudV1ToolContracts,
   CLOUD_V1_PYTHON_CONTRACTS,
   type CloudV1ToolContract,
@@ -60,11 +75,14 @@ export {
 export {
   CLOUD_V1_RESOURCES,
   type OdooResourceContext,
+  estimatedBase64Bytes,
+  parseRecordFieldPath,
   readCloudV1Resource,
 } from "./resources.js";
 export {
   buildTextQueryDomain,
   DEFAULT_MAX_SMART_FIELDS,
+  isSensitiveFieldName,
   rankRelevantFields,
   selectSmartFields,
 } from "./smart-fields.js";
@@ -91,6 +109,7 @@ export {
   DEFAULT_MAX_ATTACHMENT_BYTES,
   diagnoseAccess,
   diagnoseOdooCall,
+  getCurrentContext,
   getOdooProfile,
   inspectModelRelationships,
   PHASE2_TOOLS,
@@ -152,8 +171,8 @@ export type {
 export { assertSafeOdooUrl, normalizeOdooOrigin } from "./transport/url-policy.js";
 export { type XmlRpcConfig, XmlRpcTransport } from "./transport/xmlrpc.js";
 
-/** Cloud tool surface: D14 (23) + read_attachment + render_report + model_facts. */
-export const CLOUD_V1_TOOL_COUNT = 26;
+/** Cloud tool surface: D14 (23) + read_attachment + render_report + model_facts + get_current_context. */
+export const CLOUD_V1_TOOL_COUNT = 27;
 export const CLOUD_V1_PROMPT_COUNT = 7;
 export const PHASE1_TOOLS = [
   "search_records",

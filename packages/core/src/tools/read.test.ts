@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { ModelAllowlist } from "../model-allowlist.js";
 import type { OdooTransport } from "../transport/types.js";
 import {
   buildDomainTool,
@@ -228,5 +229,75 @@ describe("healthCheck / buildDomainTool", () => {
       conditions: [{ field: "name", operator: "ilike", value: "acme" }],
     });
     expect(res.success).toBe(true);
+  });
+});
+
+describe("model allowlist on reads", () => {
+  it("empty allowlist stays open", async () => {
+    const t = mockTransport({
+      search_read: () => [{ id: 1, name: "A" }],
+    });
+    const res = await searchRecords(t, {
+      model: "res.partner",
+      query: "A",
+      modelAllowlist: ModelAllowlist.open(),
+    });
+    expect(res.success).toBe(true);
+    expect(t.calls.length).toBeGreaterThan(0);
+  });
+
+  it("denies unlisted models with zero business RPCs", async () => {
+    const t = mockTransport({});
+    const allow = ModelAllowlist.fromDoc({
+      models: [{ model: "res.partner", read: true }],
+    });
+    const res = await searchRecords(t, {
+      model: "sale.order",
+      query: "x",
+      modelAllowlist: allow,
+    });
+    expect(res.success).toBe(false);
+    expect(res.code).toBe("MODEL_ALLOWLIST_DENIED");
+    expect(t.calls).toHaveLength(0);
+
+    const fields = await getModelFields(t, { model: "sale.order", modelAllowlist: allow });
+    expect(fields.code).toBe("MODEL_ALLOWLIST_DENIED");
+    expect(t.calls).toHaveLength(0);
+  });
+
+  it("filters list_models to listed models", async () => {
+    const t = mockTransport({
+      search_read: () => [
+        { model: "res.partner", name: "Contact" },
+        { model: "sale.order", name: "Sales Order" },
+      ],
+    });
+    const res = await listModels(t, {
+      modelAllowlist: ModelAllowlist.fromDoc({
+        models: [{ model: "res.partner", read: true }],
+      }),
+    });
+    expect(res.success).toBe(true);
+    expect(res.count).toBe(1);
+    expect((res.result as { model: string }[])[0]?.model).toBe("res.partner");
+  });
+});
+
+describe("explicit fields override", () => {
+  it("returns explicit fields including credential names", async () => {
+    const t = mockTransport({
+      search_read: (_model, kwargs) => {
+        expect(kwargs.fields).toEqual(["id", "password"]);
+        return [{ id: 1, password: "x" }];
+      },
+    });
+    const res = await searchRecords(t, {
+      model: "res.users",
+      query: "admin",
+      fields: ["id", "password"],
+    });
+    expect(res.success).toBe(true);
+    expect(res.smart_fields_applied).toBe(false);
+    expect((res.result as { password: string }[])[0]?.password).toBe("x");
   });
 });

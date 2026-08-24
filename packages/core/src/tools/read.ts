@@ -1,4 +1,5 @@
 import { OdooError } from "../errors.js";
+import { type ModelAllowlist, modelOpDenied } from "../model-allowlist.js";
 import { buildTextQueryDomain, rankRelevantFields } from "../smart-fields.js";
 import type { OdooTransport } from "../transport/types.js";
 import { buildDomain, type DomainConditionInput } from "./domain.js";
@@ -24,7 +25,7 @@ export type { ToolResult };
 
 export async function listModels(
   transport: OdooTransport,
-  opts: { query?: string | null; limit?: number } = {},
+  opts: { query?: string | null; limit?: number; modelAllowlist?: ModelAllowlist } = {},
 ): Promise<ToolResult> {
   try {
     const limit = clampLimit(opts.limit ?? 100, ABS_MAX_LIMIT);
@@ -50,10 +51,23 @@ export async function listModels(
       };
     }
 
-    const records = rows.map((r) => ({
+    let records = rows.map((r) => ({
       model: r.model,
       name: r.name ?? "",
     }));
+    if (opts.modelAllowlist && !opts.modelAllowlist.isOpen()) {
+      const listed = new Set(opts.modelAllowlist.listedModels());
+      records = records.filter((r) => listed.has(r.model));
+    }
+    if (!records.length) {
+      return {
+        success: false,
+        error: "No models found",
+        count: 0,
+        result: [],
+        next_steps: ["Prefer model_facts with models=['res.partner'] when you know technical names"],
+      };
+    }
     return { success: true, count: records.length, result: records };
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
@@ -82,10 +96,13 @@ export async function getModelFields(
     field_names?: string[] | null;
     relevance?: string | null;
     max_fields?: number;
+    modelAllowlist?: ModelAllowlist;
   },
 ): Promise<ToolResult> {
   try {
     validateModelName(opts.model);
+    const denied = modelOpDenied(opts.modelAllowlist, opts.model, "read");
+    if (denied) return { ...denied, tool: "get_model_fields" };
     const relevance = opts.relevance ?? "top";
     if (relevance !== "top" && relevance !== "full") {
       throw new OdooError("VALIDATION_ERROR", 'relevance must be "top" or "full"');
@@ -136,10 +153,13 @@ export async function searchRecords(
     offset?: number;
     order?: string | null;
     query?: string | null;
+    modelAllowlist?: ModelAllowlist;
   },
 ): Promise<ToolResult> {
   try {
     validateModelName(opts.model);
+    const denied = modelOpDenied(opts.modelAllowlist, opts.model, "read");
+    if (denied) return { ...denied, tool: "search_records" };
     const offset = opts.offset ?? 0;
     if (offset < 0) throw new OdooError("VALIDATION_ERROR", "offset must be >= 0");
 
@@ -246,10 +266,13 @@ export async function readRecord(
     model: string;
     record_id: number;
     fields?: string[] | null;
+    modelAllowlist?: ModelAllowlist;
   },
 ): Promise<ToolResult> {
   try {
     validateModelName(opts.model);
+    const denied = modelOpDenied(opts.modelAllowlist, opts.model, "read");
+    if (denied) return { ...denied, tool: "read_record" };
     if (!Number.isInteger(opts.record_id) || opts.record_id < 1) {
       throw new OdooError("VALIDATION_ERROR", "record_id must be > 0");
     }

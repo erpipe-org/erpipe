@@ -7,6 +7,7 @@
 
 import { JSON2_POSITIONAL_ARG_MAP } from "../transport/json2-map.js";
 import type { OdooTransport } from "../transport/types.js";
+import { type ModelAllowlist, modelOpDenied } from "../model-allowlist.js";
 import { BUSINESS_PACKS } from "./business-packs.js";
 import { ABS_MAX_LIMIT, clampLimit, fail, type ToolResult, validateModelName } from "./helpers.js";
 import { classifyMethodSafety } from "./method-safety.js";
@@ -650,10 +651,13 @@ export async function renderReport(
     report_name?: string | null;
     report_id?: number | null;
     max_bytes?: number;
+    modelAllowlist?: ModelAllowlist;
   },
 ): Promise<ToolResult> {
   try {
     validateModelName(opts.model);
+    const denied = modelOpDenied(opts.modelAllowlist, opts.model, "read");
+    if (denied) return { ...denied, tool: "render_report" };
     if (!Number.isInteger(opts.record_id) || opts.record_id < 1) {
       return {
         success: false,

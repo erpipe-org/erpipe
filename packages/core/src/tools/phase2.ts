@@ -3,6 +3,7 @@
  */
 
 import { OdooError } from "../errors.js";
+import { modelOpDenied, type ModelAllowlist } from "../model-allowlist.js";
 import { buildJson2Payload } from "../transport/json2.js";
 import { JSON2_POSITIONAL_ARG_MAP } from "../transport/json2-map.js";
 import type { OdooTransport } from "../transport/types.js";
@@ -74,12 +75,19 @@ export async function schemaCatalog(
     models?: string[] | null;
     include_fields?: boolean;
     limit?: number;
+    modelAllowlist?: ModelAllowlist;
   } = {},
 ): Promise<ToolResult> {
   try {
     const limit = clampLimit(opts.limit ?? 50, ABS_MAX_LIMIT);
     if (opts.models) {
       for (const m of opts.models) validateModelName(m);
+    }
+    if (opts.models?.length && opts.modelAllowlist && !opts.modelAllowlist.isOpen()) {
+      for (const m of opts.models) {
+        const denied = modelOpDenied(opts.modelAllowlist, m, "read");
+        if (denied) return { ...denied, tool: "schema_catalog" };
+      }
     }
     // Prefer server-side filter when query/models provided
     let domain: unknown[] = [];
@@ -95,6 +103,9 @@ export async function schemaCatalog(
       order: "model ASC",
     })) as { model: string; name?: string }[];
     if (!Array.isArray(rows)) rows = [];
+    if (opts.modelAllowlist && !opts.modelAllowlist.isOpen()) {
+      rows = rows.filter((row) => opts.modelAllowlist!.allows(row.model, "read"));
+    }
     const records: Record<string, unknown>[] = [];
     for (const row of rows) {
       const rec: Record<string, unknown> = {
@@ -119,6 +130,111 @@ export async function schemaCatalog(
     };
   } catch (e) {
     return fail(e);
+  }
+}
+
+function asPositiveInt(value: unknown): number | null {
+  if (typeof value === "number" && Number.isInteger(value) && value > 0) return value;
+  if (Array.isArray(value) && typeof value[0] === "number" && Number.isInteger(value[0]) && value[0] > 0) {
+    return value[0];
+  }
+  if (typeof value === "string" && /^\d+$/.test(value)) {
+    const n = Number(value);
+    return n > 0 ? n : null;
+  }
+  return null;
+}
+
+function parseAllowedCompanyIds(value: unknown): number[] {
+  if (!Array.isArray(value)) return [];
+  const ids: number[] = [];
+  for (const item of value) {
+    const id = asPositiveInt(item);
+    if (id != null && !ids.includes(id)) ids.push(id);
+  }
+  return ids;
+}
+
+async function loadCompanyNames(
+  transport: OdooTransport,
+  ids: number[],
+): Promise<Map<number, string | null>> {
+  const names = new Map<number, string | null>();
+  for (const id of ids) names.set(id, null);
+  if (!ids.length) return names;
+  try {
+    const rows = (await transport.executeKw(
+      "res.company",
+      "search_read",
+      [],
+      { domain: [["id", "in", ids]], fields: ["id", "name"], limit: ids.length },
+    )) as { id?: unknown; name?: unknown }[];
+    if (!Array.isArray(rows)) return names;
+    for (const row of rows) {
+      const id = asPositiveInt(row.id);
+      if (id == null) continue;
+      names.set(id, typeof row.name === "string" ? row.name : null);
+    }
+  } catch {
+    // Best-effort names only.
+  }
+  return names;
+}
+
+function trimTz(value: unknown): string | null {
+  return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
+/**
+ * Odoo 19+ `context_get` returns lang/tz/uid only. Fill company from the user
+ * record when those keys are missing. Never invent active company from allowed ids.
+ */
+async function loadUserCompanyFallback(
+  transport: OdooTransport,
+  ctx: Record<string, unknown>,
+): Promise<{ tz: string | null; activeId: number | null; allowedIds: number[] }> {
+  let tz = trimTz(ctx.tz);
+  let activeId = asPositiveInt(ctx.company_id);
+  let allowedIds = parseAllowedCompanyIds(ctx.allowed_company_ids);
+  if (activeId != null && allowedIds.length) return { tz, activeId, allowedIds };
+
+  const uid = asPositiveInt(ctx.uid);
+  if (uid == null) return { tz, activeId, allowedIds };
+  try {
+    const rows = (await transport.executeKw("res.users", "search_read", [], {
+      domain: [["id", "=", uid]],
+      fields: ["id", "tz", "company_id", "company_ids"],
+      limit: 1,
+    })) as Record<string, unknown>[];
+    const row = Array.isArray(rows) ? rows[0] : undefined;
+    if (!row || typeof row !== "object") return { tz, activeId, allowedIds };
+    if (!tz) tz = trimTz(row.tz);
+    if (activeId == null) activeId = asPositiveInt(row.company_id);
+    if (!allowedIds.length) allowedIds = parseAllowedCompanyIds(row.company_ids);
+  } catch {
+    // Best-effort; context_get already succeeded.
+  }
+  return { tz, activeId, allowedIds };
+}
+
+/** Lightweight per-instance context. Does not list installed modules. */
+export async function getCurrentContext(transport: OdooTransport): Promise<ToolResult> {
+  try {
+    const raw = await transport.executeKw("res.users", "context_get", []);
+    const ctx = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+    const { tz, activeId, allowedIds } = await loadUserCompanyFallback(transport, ctx);
+    const nameIds = [...new Set([...(activeId != null ? [activeId] : []), ...allowedIds])];
+    const names = await loadCompanyNames(transport, nameIds);
+    const company = (id: number) => ({ id, name: names.get(id) ?? null });
+    return {
+      success: true,
+      tool: "get_current_context",
+      tz,
+      active_company: activeId == null ? null : company(activeId),
+      allowed_companies: allowedIds.map(company),
+    };
+  } catch (e) {
+    return fail(e, "get_current_context");
   }
 }
 
@@ -155,10 +271,13 @@ export async function aggregateRecords(
     limit?: number | null;
     offset?: number;
     order?: string | null;
+    modelAllowlist?: ModelAllowlist;
   },
 ): Promise<ToolResult> {
   try {
     validateModelName(opts.model);
+    const denied = modelOpDenied(opts.modelAllowlist, opts.model, "read");
+    if (denied) return { ...denied, tool: "aggregate_records" };
     if (!opts.group_by?.length) {
       throw new OdooError(
         "VALIDATION_ERROR",
@@ -230,9 +349,11 @@ export async function aggregateRecords(
 
 export async function searchEmployee(
   transport: OdooTransport,
-  opts: { name: string; limit?: number },
+  opts: { name: string; limit?: number; modelAllowlist?: ModelAllowlist },
 ): Promise<ToolResult> {
   try {
+    const denied = modelOpDenied(opts.modelAllowlist, "hr.employee", "read");
+    if (denied) return { ...denied, tool: "search_employee" };
     const limit = clampLimit(opts.limit ?? 20);
     const result = (await transport.executeKw("hr.employee", "name_search", [], {
       name: opts.name,
@@ -254,9 +375,12 @@ export async function searchHolidays(
     start_date: string;
     end_date: string;
     employee_id?: number | null;
+    modelAllowlist?: ModelAllowlist;
   },
 ): Promise<ToolResult> {
   try {
+    const denied = modelOpDenied(opts.modelAllowlist, "hr.leave.report.calendar", "read");
+    if (denied) return { ...denied, tool: "search_holidays" };
     if (!/^\d{4}-\d{2}-\d{2}$/.test(opts.start_date)) {
       return { success: false, error: "Invalid start_date format. Use YYYY-MM-DD." };
     }
@@ -293,6 +417,7 @@ export function diagnoseOdooCall(opts: {
   kwargs?: Record<string, unknown> | null;
   transport?: string;
   target_version?: string | null;
+  modelAllowlist?: ModelAllowlist;
 }): ToolResult {
   const issues: { code: string; severity: string; message: string }[] = [];
   try {
@@ -304,6 +429,8 @@ export function diagnoseOdooCall(opts: {
       message: "Use an Odoo technical model name like 'res.partner'.",
     });
   }
+  const denied = issues.length ? null : modelOpDenied(opts.modelAllowlist, opts.model, "method");
+  if (denied) return { ...denied, tool: "diagnose_odoo_call" };
   const args = opts.args ?? [];
   const kwargs = opts.kwargs ?? {};
   let json2: unknown = null;
@@ -366,10 +493,13 @@ export async function inspectModelRelationships(
     model: string;
     include_readonly?: boolean;
     include_computed?: boolean;
+    modelAllowlist?: ModelAllowlist;
   },
 ): Promise<ToolResult> {
   try {
     validateModelName(opts.model);
+    const denied = modelOpDenied(opts.modelAllowlist, opts.model, "read");
+    if (denied) return { ...denied, tool: "inspect_model_relationships" };
     const fieldsMetadata = await fieldsGet(transport, opts.model);
     const includeReadonly = opts.include_readonly !== false;
     const includeComputed = opts.include_computed !== false;
@@ -435,10 +565,13 @@ export async function diagnoseAccess(
     record_ids?: number[] | null;
     expected_count?: number | null;
     limit?: number;
+    modelAllowlist?: ModelAllowlist;
   },
 ): Promise<ToolResult> {
   try {
     validateModelName(opts.model);
+    const denied = modelOpDenied(opts.modelAllowlist, opts.model, "read");
+    if (denied) return { ...denied, tool: "diagnose_access" };
     const operation = opts.operation ?? "read";
     const limit = clampLimit(opts.limit ?? 50, ABS_MAX_LIMIT);
     let countDomain = normalizeDomainInput(opts.domain);
@@ -528,9 +661,12 @@ export async function readAttachment(
     limit?: number;
     max_bytes?: number;
     include_datas?: boolean;
+    modelAllowlist?: ModelAllowlist;
   } = {},
 ): Promise<ToolResult> {
   try {
+    const denied = modelOpDenied(opts.modelAllowlist, "ir.attachment", "read");
+    if (denied) return { ...denied, tool: "read_attachment" };
     const maxBytes = Math.min(
       Math.max(1, Math.floor(opts.max_bytes ?? DEFAULT_MAX_ATTACHMENT_BYTES)),
       ABS_MAX_ATTACHMENT_BYTES,
@@ -694,6 +830,7 @@ export const PHASE2_TOOLS = [
   "search_employee",
   "search_holidays",
   "get_odoo_profile",
+  "get_current_context",
   "schema_catalog",
   "diagnose_odoo_call",
   "diagnose_access",

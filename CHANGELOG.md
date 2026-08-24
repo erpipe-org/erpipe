@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Connection model allowlist (`ModelAllowlist`). Empty document stays open; malformed JSON fail-closes. Self-host env: `ODOO_MCP_MODEL_ALLOWLIST_JSON`.
+- `get_current_context` — timezone and companies for the connected Odoo user. Core phase count is **27** (self-host example **28** with `ping`).
+- Odoo backend record URLs on read/write results when the web base is known.
+- Smart field picks skip names that look like secrets (`password`, `token`, `api_key`, …).
+
 ### Changed
 
 - Package `homepage` now points at the hosted product (`https://erpipe.com/`). The MCP endpoint stays `https://mcp.erpipe.com/mcp`.
@@ -21,7 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - JSON-2 HTTP 3xx now reports the redirect target (Cloudflare Access / login) instead of dumping HTML.
 - Self-host worker now actually exposes `model_facts` — it was listed but not registered, so agents calling it got "unknown tool".
-- Cloud parity harness surface updated to the current 26-tool set (`npm run parity:ts` passes again; also runs in CI now).
+- Cloud parity harness surface updated to the current 27-tool set (`npm run parity:ts` passes again; also runs in CI now).
 
 ## [0.1.2] — 2026-08-14
 

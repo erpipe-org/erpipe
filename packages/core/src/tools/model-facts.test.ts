@@ -88,6 +88,22 @@ describe("compactFieldsGet", () => {
     expect(state?.sel).toEqual(["a", "b"]);
     expect(fields.some((f) => f.name === "name")).toBe(true);
   });
+
+  it("does not re-add required credential-like fields for write intent", () => {
+    const { fields } = compactFieldsGet(
+      {
+        id: { type: "integer" },
+        name: { type: "char", required: true },
+        password: { type: "char", required: true },
+        api_token: { type: "char", required: true },
+      },
+      { maxFields: 10, intent: "write" },
+    );
+    const names = fields.map((f) => f.name);
+    expect(names).toContain("name");
+    expect(names).not.toContain("password");
+    expect(names).not.toContain("api_token");
+  });
 });
 
 describe("classifyModelError", () => {

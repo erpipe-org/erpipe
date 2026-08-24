@@ -18,6 +18,32 @@ const TECHNICAL_FIELD_NAMES = new Set([
 
 const TECHNICAL_PREFIXES = ["message_", "activity_", "website_message_", "website_meta_"];
 
+/** Whole-name or underscore-segment tokens. Avoids substring hits like secretary_name. */
+const SENSITIVE_SEGMENTS = new Set([
+  "password",
+  "passwd",
+  "secret",
+  "token",
+  "api_key",
+  "apikey",
+  "private_key",
+  "credential",
+]);
+
+export function isSensitiveFieldName(name: string): boolean {
+  const lower = name.toLowerCase();
+  if (SENSITIVE_SEGMENTS.has(lower)) return true;
+  const segments = lower.split(/_+/).filter(Boolean);
+  for (const segment of segments) {
+    if (SENSITIVE_SEGMENTS.has(segment)) return true;
+  }
+  for (let i = 0; i < segments.length - 1; i++) {
+    const pair = `${segments[i]}_${segments[i + 1]}`;
+    if (SENSITIVE_SEGMENTS.has(pair)) return true;
+  }
+  return false;
+}
+
 const PRIORITY: Record<string, number> = {
   name: 100,
   code: 95,
@@ -109,6 +135,7 @@ export function selectSmartFields(
   for (const [name, raw] of Object.entries(fieldsMetadata)) {
     if (forced.includes(name)) continue;
     if (isTechnical(name)) continue;
+    if (isSensitiveFieldName(name)) continue;
     if (!raw || typeof raw !== "object") continue;
     const meta = raw as Record<string, unknown>;
     if (isSkipMeta(meta)) continue;
@@ -132,6 +159,7 @@ export function rankRelevantFields(
   for (const [name, raw] of Object.entries(fieldsMetadata)) {
     if (!raw || typeof raw !== "object") continue;
     if (isTechnical(name)) continue;
+    if (isSensitiveFieldName(name)) continue;
     const meta = raw as Record<string, unknown>;
     if (isSkipMeta(meta)) continue;
     let score = smartScore(name, meta);
@@ -154,6 +182,7 @@ export function selectTextQueryFields(
     const meta = raw as Record<string, unknown>;
     const t = String(meta.type ?? "");
     if (t !== "char" && t !== "text") continue;
+    if (isSensitiveFieldName(name)) continue;
     const searchableFlag = meta.searchable ?? meta.store ?? true;
     if (!searchableFlag) continue;
     searchable[name] = meta;

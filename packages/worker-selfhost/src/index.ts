@@ -1,5 +1,5 @@
 /**
- * ERPipe self-host Worker — OAuth + /{slug}/mcp + 26 tools (25 phase + ping) + 7 prompts.
+ * ERPipe self-host Worker — OAuth + /{slug}/mcp + 27 phase tools + ping + 7 prompts.
  */
 import OAuthProvider from "@cloudflare/workers-oauth-provider";
 import {
@@ -17,6 +17,7 @@ import {
   FieldPolicy,
   fitGapReport,
   generateJson2Payload,
+  getCurrentContext,
   getModelFields,
   getOdooProfile,
   healthCheck,
@@ -24,6 +25,7 @@ import {
   Json2Transport,
   listModels,
   MemoryApprovalStore,
+  ModelAllowlist,
   modelFacts,
   type OdooTransport,
   PHASE1_TOOLS,
@@ -74,6 +76,7 @@ export type Env = {
   ODOO_MCP_ENABLE_WRITES?: string;
   ODOO_MCP_ALLOW_UNKNOWN_METHODS?: string;
   ODOO_MCP_FIELD_POLICY_JSON?: string;
+  ODOO_MCP_MODEL_ALLOWLIST_JSON?: string;
 };
 
 function connectionSlug(env: Env): string {
@@ -179,8 +182,20 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
         );
       }
     }
+    let modelAllowlist = ModelAllowlist.open();
+    if (this.env.ODOO_MCP_MODEL_ALLOWLIST_JSON) {
+      try {
+        modelAllowlist = ModelAllowlist.fromDoc(
+          JSON.parse(this.env.ODOO_MCP_MODEL_ALLOWLIST_JSON) as object,
+        );
+      } catch {
+        modelAllowlist = ModelAllowlist.unavailable(
+          "ODOO_MCP_MODEL_ALLOWLIST_JSON is malformed; refusing model operations until it is fixed.",
+        );
+      }
+    }
     installCloudV1ContractCompatibility(this.server);
-    registerResources(this.server, transport, fieldPolicy);
+    registerResources(this.server, transport, fieldPolicy, modelAllowlist);
     const allTools = [...PHASE1_TOOLS, ...PHASE2_TOOLS, ...PHASE3_TOOLS, ...PHASE4_TOOLS, "ping"];
 
     this.server.tool(
@@ -226,7 +241,7 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
       },
       async ({ query, limit }) => {
         if (!transport) return noOdoo();
-        return textResult(await listModels(transport, { query, limit }));
+        return textResult(await listModels(transport, { query, limit, modelAllowlist }));
       },
     );
 
@@ -241,7 +256,7 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
       },
       async (args) => {
         if (!transport) return noOdoo();
-        return textResult(await getModelFields(transport, args));
+        return textResult(await getModelFields(transport, { ...args, modelAllowlist }));
       },
     );
 
@@ -259,7 +274,7 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
       },
       async (args) => {
         if (!transport) return noOdoo();
-        return textResult(await modelFacts(transport, args));
+        return textResult(await modelFacts(transport, { ...args, modelAllowlist }));
       },
     );
 
@@ -277,7 +292,7 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
       },
       async (args) => {
         if (!transport) return noOdoo();
-        return textResult(await searchRecords(transport, args));
+        return textResult(await searchRecords(transport, { ...args, modelAllowlist }));
       },
     );
 
@@ -291,7 +306,7 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
       },
       async (args) => {
         if (!transport) return noOdoo();
-        return textResult(await readRecord(transport, args));
+        return textResult(await readRecord(transport, { ...args, modelAllowlist }));
       },
     );
 
@@ -332,6 +347,16 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
     );
 
     this.server.tool(
+      "get_current_context",
+      "Read timezone and companies for the connected Odoo user. Does not list installed modules.",
+      {},
+      async () => {
+        if (!transport) return noOdoo();
+        return textResult(await getCurrentContext(transport));
+      },
+    );
+
+    this.server.tool(
       "schema_catalog",
       "Build a bounded Odoo model schema catalog",
       {
@@ -342,7 +367,7 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
       },
       async (args) => {
         if (!transport) return noOdoo();
-        return textResult(await schemaCatalog(transport, args));
+        return textResult(await schemaCatalog(transport, { ...args, modelAllowlist }));
       },
     );
 
@@ -361,7 +386,7 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
       },
       async (args) => {
         if (!transport) return noOdoo();
-        return textResult(await aggregateRecords(transport, args));
+        return textResult(await aggregateRecords(transport, { ...args, modelAllowlist }));
       },
     );
 
@@ -374,7 +399,7 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
       },
       async (args) => {
         if (!transport) return noOdoo();
-        return textResult(await searchEmployee(transport, args));
+        return textResult(await searchEmployee(transport, { ...args, modelAllowlist }));
       },
     );
 
@@ -388,7 +413,7 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
       },
       async (args) => {
         if (!transport) return noOdoo();
-        return textResult(await searchHolidays(transport, args));
+        return textResult(await searchHolidays(transport, { ...args, modelAllowlist }));
       },
     );
 
@@ -403,7 +428,7 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
         transport: z.string().optional(),
         target_version: z.string().optional(),
       },
-      async (args) => textResult(diagnoseOdooCall(args)),
+      async (args) => textResult(diagnoseOdooCall({ ...args, modelAllowlist })),
     );
 
     this.server.tool(
@@ -416,7 +441,7 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
       },
       async (args) => {
         if (!transport) return noOdoo();
-        return textResult(await inspectModelRelationships(transport, args));
+        return textResult(await inspectModelRelationships(transport, { ...args, modelAllowlist }));
       },
     );
 
@@ -433,7 +458,7 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
       },
       async (args) => {
         if (!transport) return noOdoo();
-        return textResult(await diagnoseAccess(transport, args));
+        return textResult(await diagnoseAccess(transport, { ...args, modelAllowlist }));
       },
     );
 
@@ -449,7 +474,7 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
       },
       async (args) => {
         if (!transport) return noOdoo();
-        return textResult(await readAttachment(transport, args));
+        return textResult(await readAttachment(transport, { ...args, modelAllowlist }));
       },
     );
 
@@ -470,6 +495,7 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
           await previewWrite({
             ...args,
             instance: "default",
+            modelAllowlist,
           }),
         ),
     );
@@ -492,6 +518,7 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
             ...args,
             instance: "default",
             fieldPolicy,
+            modelAllowlist,
           }),
         );
       },
@@ -512,6 +539,7 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
             confirm: !!confirm,
             writesEnabled,
             fieldPolicy,
+            modelAllowlist,
           }),
         );
       },
@@ -527,13 +555,13 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
       },
       async (args) => {
         if (!transport) return noOdoo();
-        return textResult(await chatterPost(transport, { ...args, writesEnabled }));
+        return textResult(await chatterPost(transport, { ...args, writesEnabled, modelAllowlist }));
       },
     );
 
     this.server.tool(
       "execute_method",
-      "Run a non-CRUD method. NEVER create/write/unlink. Pass all ids in one args=[[id1,id2,...]].",
+      "Run a non-CRUD method. NEVER search_read/search_count/read (use search_records/read_record) or create/write/unlink (use preview_write). Pass all ids in one args=[[id1,id2,...]].",
       {
         model: z.string(),
         method: z.string(),
@@ -547,6 +575,7 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
             ...args,
             writesEnabled,
             allowUnknownMethods: allowUnknown,
+            modelAllowlist,
           }),
         );
       },
@@ -623,7 +652,7 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
       },
       async (args) => {
         if (!transport) return noOdoo();
-        return textResult(await renderReport(transport, args));
+        return textResult(await renderReport(transport, { ...args, modelAllowlist }));
       },
     );
 

@@ -1,5 +1,6 @@
 import { assertDomainList } from "./domain.js";
 import { FieldPolicy } from "./field-policy.js";
+import { type ModelAllowlist, modelOpDenied } from "./model-allowlist.js";
 import { fieldsGet, validateModelName } from "./tools/helpers.js";
 import type { OdooTransport } from "./transport/types.js";
 
@@ -23,6 +24,12 @@ export const CLOUD_V1_RESOURCES = [
     description: "Get one Odoo record by model and ID",
   },
   {
+    name: "odoo_record_field",
+    uri: "odoo://record/{model_name}/{record_id}/{field_name}",
+    template: true,
+    description: "Read one binary field on an Odoo record (bounded; not inlined when over the size cap)",
+  },
+  {
     name: "odoo_search",
     uri: "odoo://search/{model_name}/{domain}",
     template: true,
@@ -33,8 +40,13 @@ export const CLOUD_V1_RESOURCES = [
 export type OdooResourceContext = {
   transport: OdooTransport | null;
   fieldPolicy?: FieldPolicy;
+  modelAllowlist?: ModelAllowlist;
   instance?: string;
+  maxBinaryBytes?: number;
 };
+
+const FIELD_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const DEFAULT_BINARY_BYTES = 2 * 1024 * 1024;
 
 function asRecords(value: unknown): Record<string, unknown>[] {
   return Array.isArray(value)
@@ -52,7 +64,34 @@ function pathParts(uri: URL): string[] {
     .map((part) => decodeURIComponent(part));
 }
 
-async function modelsPayload(transport: OdooTransport): Promise<Record<string, unknown>> {
+export function parseRecordFieldPath(
+  parts: string[],
+): { model: string; recordId: number; field: string } | null {
+  if (parts.length !== 3) return null;
+  const model = parts[0] ?? "";
+  const recordId = Number(parts[1]);
+  const field = parts[2] ?? "";
+  if (!FIELD_NAME_RE.test(field)) return null;
+  if (!Number.isInteger(recordId) || recordId < 1) return null;
+  try {
+    validateModelName(model);
+  } catch {
+    return null;
+  }
+  return { model, recordId, field };
+}
+
+/** Approximate decoded size of a base64 payload (padding ignored). */
+export function estimatedBase64Bytes(value: string): number {
+  const padded = value.replace(/\s+/g, "");
+  const padding = padded.endsWith("==") ? 2 : padded.endsWith("=") ? 1 : 0;
+  return Math.max(0, Math.floor((padded.length * 3) / 4) - padding);
+}
+
+async function modelsPayload(
+  transport: OdooTransport,
+  allowlist?: ModelAllowlist,
+): Promise<Record<string, unknown>> {
   try {
     const rawIds = await transport.executeKw("ir.model", "search", [[]], {});
     const ids = Array.isArray(rawIds)
@@ -64,15 +103,22 @@ async function modelsPayload(transport: OdooTransport): Promise<Record<string, u
     const rows = asRecords(
       await transport.executeKw("ir.model", "read", [ids, ["model", "name"]], {}),
     );
-    const modelNames = rows
+    let modelNames = rows
       .map((row) => row.model)
       .filter((model): model is string => typeof model === "string")
       .sort();
-    const modelsDetails = Object.fromEntries(
+    let modelsDetails = Object.fromEntries(
       rows
         .filter((row) => typeof row.model === "string")
         .map((row) => [row.model as string, { name: row.name ?? "" }]),
     );
+    if (allowlist && !allowlist.isOpen()) {
+      const listed = new Set(allowlist.listedModels());
+      modelNames = modelNames.filter((model) => listed.has(model));
+      modelsDetails = Object.fromEntries(
+        Object.entries(modelsDetails).filter(([model]) => listed.has(model)),
+      );
+    }
     return { model_names: modelNames, models_details: modelsDetails };
   } catch (error) {
     return {
@@ -83,7 +129,73 @@ async function modelsPayload(transport: OdooTransport): Promise<Record<string, u
   }
 }
 
-/** Read one of the four Python-compatible D14 odoo:// resources. */
+async function readBinaryField(
+  transport: OdooTransport,
+  opts: {
+    instance: string;
+    model: string;
+    recordId: number;
+    field: string;
+    fieldPolicy: FieldPolicy;
+    maxBytes: number;
+  },
+): Promise<Record<string, unknown>> {
+  const meta = await fieldsGet(transport, opts.model);
+  const fieldMeta = meta[opts.field];
+  const fieldType =
+    fieldMeta && typeof fieldMeta === "object"
+      ? String((fieldMeta as { type?: unknown }).type ?? "")
+      : "";
+  if (fieldType !== "binary") {
+    return { error: `field ${opts.field} is not binary` };
+  }
+  const [, redacted] = opts.fieldPolicy.filterFields(opts.instance, opts.model, [opts.field]);
+  if (redacted.includes(opts.field)) {
+    return { error: `field policy denies read of ${opts.field}` };
+  }
+  const rows = asRecords(
+    await transport.executeKw(opts.model, "read", [[opts.recordId], [opts.field]], {}),
+  );
+  if (!rows.length) {
+    return { error: `Record not found: ${opts.model} ID ${opts.recordId}` };
+  }
+  const raw = rows[0]![opts.field];
+  if (raw == null || raw === false) {
+    return {
+      model: opts.model,
+      id: opts.recordId,
+      field: opts.field,
+      value: null,
+      datas_included: false,
+    };
+  }
+  if (typeof raw !== "string") {
+    return { error: `binary field ${opts.field} returned a non-string value` };
+  }
+  const estimated = estimatedBase64Bytes(raw);
+  if (estimated > opts.maxBytes) {
+    return {
+      model: opts.model,
+      id: opts.recordId,
+      field: opts.field,
+      omitted: true,
+      reason: "size_cap",
+      estimated_bytes: estimated,
+      max_bytes: opts.maxBytes,
+      datas_included: false,
+    };
+  }
+  return {
+    model: opts.model,
+    id: opts.recordId,
+    field: opts.field,
+    datas: raw,
+    estimated_bytes: estimated,
+    datas_included: true,
+  };
+}
+
+/** Read a D14 odoo:// resource (plus optional binary field segment). */
 export async function readCloudV1Resource(uri: URL, context: OdooResourceContext): Promise<string> {
   const transport = context.transport;
   if (!transport) {
@@ -92,14 +204,17 @@ export async function readCloudV1Resource(uri: URL, context: OdooResourceContext
   const parts = pathParts(uri);
   const instance = context.instance ?? "default";
   const fieldPolicy = context.fieldPolicy ?? new FieldPolicy();
+  const maxBinaryBytes = Math.max(1, context.maxBinaryBytes ?? DEFAULT_BINARY_BYTES);
 
   if (uri.hostname === "models" && parts.length === 0) {
-    return JSON.stringify(await modelsPayload(transport), null, 2);
+    return JSON.stringify(await modelsPayload(transport, context.modelAllowlist), null, 2);
   }
 
   try {
     const model = parts[0] ?? "";
     validateModelName(model);
+    const denied = modelOpDenied(context.modelAllowlist, model, "read");
+    if (denied) return JSON.stringify(denied, null, 2);
 
     if (uri.hostname === "model" && parts.length === 1) {
       const rows = asRecords(
@@ -109,6 +224,23 @@ export async function readCloudV1Resource(uri: URL, context: OdooResourceContext
       );
       const info = rows[0] ?? { error: `Model ${model} not found` };
       return JSON.stringify({ ...info, fields: await fieldsGet(transport, model) }, null, 2);
+    }
+
+    if (uri.hostname === "record" && parts.length === 3) {
+      const parsed = parseRecordFieldPath(parts);
+      if (!parsed) throw new Error("invalid record field resource URI");
+      return JSON.stringify(
+        await readBinaryField(transport, {
+          instance,
+          model: parsed.model,
+          recordId: parsed.recordId,
+          field: parsed.field,
+          fieldPolicy,
+          maxBytes: maxBinaryBytes,
+        }),
+        null,
+        2,
+      );
     }
 
     if (uri.hostname === "record" && parts.length === 2) {
