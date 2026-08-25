@@ -7,6 +7,8 @@
 [![Hosted: free v1](https://img.shields.io/badge/hosted-free_v1-00a99d.svg)](https://erpipe.com/)
 [![Hosted product](https://img.shields.io/badge/product-erpipe.com-e63973.svg)](https://erpipe.com/)
 
+ERPipe is the managed Odoo MCP gateway from the maintainer of [`erpipe-org/mcp-odoo`](https://github.com/erpipe-org/mcp-odoo), formerly [`tuanle96/mcp-odoo`](https://github.com/tuanle96/mcp-odoo); the Python project remains the self-hosted server.
+
 Open-source **TypeScript** building blocks for **remote MCP** access to [Odoo](https://www.odoo.com/).
 
 | | |
