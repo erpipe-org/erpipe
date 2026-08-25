@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { JSON2_DEFAULT_MAX_RESPONSE_BYTES } from "../transport/json2.js";
 import type { OdooTransport } from "../transport/types.js";
 import {
   ABS_MAX_ATTACHMENT_BYTES,
@@ -77,6 +78,30 @@ describe("readAttachment", () => {
     expect(res.success).toBe(true);
     expect(res.datas_included).toBe(true);
     expect((res.result as { datas: string }).datas).toBe("aGVsbG8=");
+  });
+
+  it("returns datas for ~9 MiB files under the 10 MiB default", async () => {
+    expect(DEFAULT_MAX_ATTACHMENT_BYTES).toBe(10 * 1024 * 1024);
+    expect(ABS_MAX_ATTACHMENT_BYTES).toBe(15 * 1024 * 1024);
+    expect(JSON2_DEFAULT_MAX_RESPONSE_BYTES).toBeGreaterThan(
+      Math.ceil((ABS_MAX_ATTACHMENT_BYTES * 4) / 3),
+    );
+    const t = mockTransport([
+      {
+        id: 116672,
+        name: "web.assets_web.min.js",
+        mimetype: "application/javascript",
+        file_size: 9_056_812,
+        type: "binary",
+        datas: "YQ==",
+      },
+    ]);
+    const res = await readAttachment(t, { attachment_id: 116672 });
+    expect(res.success).toBe(true);
+    expect(res.datas_included).toBe(true);
+    expect(res.max_bytes).toBe(DEFAULT_MAX_ATTACHMENT_BYTES);
+    expect((res.result as { datas: string }).datas).toBe("YQ==");
+    expect(t.calls.filter((c) => c.method === "read")).toHaveLength(2);
   });
 
   it("refuses oversized attachments", async () => {

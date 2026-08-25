@@ -15,7 +15,9 @@ export type Json2Config = {
 };
 
 const DEFAULT_TIMEOUT = 30_000;
-const DEFAULT_MAX_BYTES = 8 * 1024 * 1024;
+/** HTTP body cap; must fit ABS_MAX_ATTACHMENT_BYTES as JSON + base64 (~15 MiB → ~20 MiB). */
+export const JSON2_DEFAULT_MAX_RESPONSE_BYTES = 24 * 1024 * 1024;
+const DEFAULT_MAX_BYTES = JSON2_DEFAULT_MAX_RESPONSE_BYTES;
 
 /** Origin+path only — Access login URLs carry tokens in the query. */
 export function summarizeJson2RedirectLocation(

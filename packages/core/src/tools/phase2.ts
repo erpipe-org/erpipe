@@ -644,10 +644,10 @@ export async function diagnoseAccess(
   }
 }
 
-/** Default max decoded attachment size (2 MiB). */
-export const DEFAULT_MAX_ATTACHMENT_BYTES = 2 * 1024 * 1024;
-/** Hard ceiling even if caller asks for more (5 MiB). */
-export const ABS_MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
+/** Default max decoded attachment size (10 MiB). */
+export const DEFAULT_MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+/** Hard ceiling even if caller asks for more (15 MiB). */
+export const ABS_MAX_ATTACHMENT_BYTES = 15 * 1024 * 1024;
 
 /**
  * Read an ir.attachment (or list metadata). Read-only — no write gate.
