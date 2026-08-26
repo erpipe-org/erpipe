@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- README and package metadata now use one hosted-product description and link the maintained Python self-host lineage directly.
 - `read_attachment` now returns file bytes up to **10 MiB** by default (hard ceiling **15 MiB**). Previously 2 MiB / 5 MiB.
 - Package `homepage` now points at the hosted product (`https://erpipe.com/`). The MCP endpoint stays `https://mcp.erpipe.com/mcp`.
 
