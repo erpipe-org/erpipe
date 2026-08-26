@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `model_facts` returns a `cache_key` so agents can reuse the snapshot in the same session.
 - `execute_method` rejects `search_read` / `search_count` / `read` with `next_tool` (`search_records` / `read_record`). `aggregate_records` without `group_by` no longer tells agents to call `search_count`.
 - Hosted HITL docs: after a write waits for owner approval, agents should poll for about 30 seconds instead of ending the conversation.
+- With writes disabled, `execute_method` now permits only methods confidently classified as read-only; allowlisting an action no longer bypasses the write gate.
 
 ### Fixed
 

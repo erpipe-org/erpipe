@@ -17,6 +17,7 @@ import { type ModelAllowlist, type ModelOp, modelOpDenied } from "../model-allow
 import { attachOdooWebUrls } from "../odoo-web-url.js";
 import type { OdooTransport } from "../transport/types.js";
 import { fail as failBase, fieldsGet, type ToolResult, validateModelName } from "./helpers.js";
+import { classifyMethodSafety } from "./method-safety.js";
 
 export type { ToolResult };
 
@@ -546,17 +547,14 @@ export async function executeMethod(
         hint: `Allowlist is dashboard-managed (Connections → governance). Methods currently allowed for ${opts.model}: ${modelAllowed.join(", ") || "(none)"}. Ask the workspace owner to add "${method}" if needed.`,
       };
     }
-    // Side-effect methods require writes_enabled
-    if (
-      !opts.allowUnknownMethods &&
-      (method.startsWith("action_") || method.startsWith("button_")) &&
-      !opts.writesEnabled
-    ) {
+    const safety = classifyMethodSafety(method);
+    const explicitlyReadOnly = safety.safety === "read_only" && safety.confidence === "high";
+    if (!explicitlyReadOnly && !opts.writesEnabled) {
       return {
         success: false,
         tool: "execute_method",
         code: "WRITE_GATE_DENIED",
-        error: "writes_enabled required for side-effect methods",
+        error: "writes_enabled required for methods not explicitly classified read-only",
       };
     }
     const result = await transport.executeKw(

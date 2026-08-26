@@ -138,6 +138,32 @@ describe("write gate", () => {
     expect(transport.calls).toHaveLength(0);
   });
 
+  it("denies allowlisted side effects when writes are disabled in broad mode", async () => {
+    const transport = mockTransport();
+    const result = await executeMethod(transport, {
+      model: "sale.order",
+      method: "action_confirm",
+      args: [[1]],
+      writesEnabled: false,
+      allowUnknownMethods: true,
+      allowedMethods: ["sale.order.action_confirm"],
+    });
+    expect(result).toMatchObject({ success: false, code: "WRITE_GATE_DENIED" });
+    expect(transport.calls).toHaveLength(0);
+  });
+
+  it("denies unknown methods when writes are disabled in broad mode", async () => {
+    const transport = mockTransport();
+    const result = await executeMethod(transport, {
+      model: "sale.order",
+      method: "custom_mutation",
+      writesEnabled: false,
+      allowUnknownMethods: true,
+    });
+    expect(result).toMatchObject({ success: false, code: "WRITE_GATE_DENIED" });
+    expect(transport.calls).toHaveLength(0);
+  });
+
   it("allowlist denial lists allowed methods for the model and says it is dashboard-managed", async () => {
     const transport = mockTransport();
     const result = await executeMethod(transport, {
