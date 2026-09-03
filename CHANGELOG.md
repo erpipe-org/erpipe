@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `aggregate_records` with an empty `group_by` plus measures (e.g. `["amount_total:sum"]`) now returns one total row over the whole domain instead of a validation error — matching Odoo's native `read_group` behavior. Without measures it still guides agents to `diagnose_access` or a grouped aggregate.
+
 ### Added
 
 - Connection model allowlist (`ModelAllowlist`). Empty document stays open; malformed JSON fail-closes. Self-host env: `ODOO_MCP_MODEL_ALLOWLIST_JSON`.

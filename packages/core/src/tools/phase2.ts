@@ -278,13 +278,22 @@ export async function aggregateRecords(
     validateModelName(opts.model);
     const denied = modelOpDenied(opts.modelAllowlist, opts.model, "read");
     if (denied) return { ...denied, tool: "aggregate_records" };
+    const measuresProvided = (opts.measures ?? []).some(
+      (m) => typeof m === "string" && m.trim() !== "",
+    );
     if (!opts.group_by?.length) {
-      throw new OdooError(
-        "VALIDATION_ERROR",
-        "group_by must include at least one field",
-        'Aggregate needs at least one group_by field from model_facts (stored fields only). For a plain total use diagnose_access and read visible_count — do not call execute_method search_count or treat search_records.count as a total (page size, max 50).',
-      );
+      if (!measuresProvided) {
+        throw new OdooError(
+          "VALIDATION_ERROR",
+          "group_by must include at least one field",
+          'Aggregate needs at least one group_by field from model_facts (stored fields only). For a plain total use diagnose_access and read visible_count — do not call execute_method search_count or treat search_records.count as a total (page size, max 50). Or pass measures like ["amount_total:sum"] with an empty group_by to get one total row.',
+        );
+      }
+      // Empty group_by + measures is a legitimate total query: Odoo read_group with
+      // groupby=[] returns a single row with the aggregates over the whole domain.
     }
+    const totalRow = !opts.group_by?.length && measuresProvided;
+    const groupBy = opts.group_by ?? [];
     const offset = opts.offset ?? 0;
     if (offset < 0) throw new OdooError("VALIDATION_ERROR", "offset must be >= 0");
     const clampedLimit = opts.limit != null ? clampLimit(opts.limit, MAX_SEARCH_LIMIT) : null;
@@ -310,7 +319,7 @@ export async function aggregateRecords(
       methodUsed = "formatted_read_group";
       const kwargs: Record<string, unknown> = {
         domain,
-        groupby: opts.group_by,
+        groupby: groupBy,
         aggregates: normalizedMeasures,
       };
       if (offset) kwargs.offset = offset;
@@ -321,7 +330,7 @@ export async function aggregateRecords(
       const kwargs: Record<string, unknown> = {
         domain,
         fields: normalizedMeasures,
-        groupby: opts.group_by,
+        groupby: groupBy,
         lazy: opts.lazy ?? false,
       };
       if (offset) kwargs.offset = offset;
@@ -337,7 +346,11 @@ export async function aggregateRecords(
       major_version: major || null,
       fallback_reason: fallbackReason,
       model: opts.model,
-      group_by: opts.group_by,
+      group_by: groupBy,
+      total_row: totalRow,
+      total_row_note: totalRow
+        ? "Single total row over the whole domain (no grouping). Add group_by fields from model_facts for a breakdown."
+        : undefined,
       measures: normalizedMeasures,
       row_count: list.length,
       rows: list,

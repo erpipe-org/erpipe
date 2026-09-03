@@ -147,7 +147,7 @@ describe("aggregateRecords", () => {
     expect(call.kwargs.fields).toEqual(["__count:sum"]);
   });
 
-  it("requires group_by", async () => {
+  it("requires group_by or measures", async () => {
     const t = mockTransport();
     const res = await aggregateRecords(t, {
       model: "sale.order",
@@ -157,7 +157,41 @@ describe("aggregateRecords", () => {
     expect(res.error).toBe("group_by must include at least one field");
     expect(res.hint).toContain("visible_count");
     expect(res.hint).toContain("diagnose_access");
+    expect(res.hint).toContain('["amount_total:sum"]');
     expect(res.hint).not.toContain("search_records and read visible_count");
+  });
+
+  it("empty group_by with measures returns a single total row (Odoo < 19)", async () => {
+    const t = mockTransport(18, {
+      read_group: () => [{ amount_total_sum: 1500, __count: 12 }],
+    });
+    const res = await aggregateRecords(t, {
+      model: "sale.order",
+      group_by: [],
+      measures: ["amount_total:sum"],
+    });
+    expect(res.success).toBe(true);
+    expect(res.total_row).toBe(true);
+    expect(res.group_by).toEqual([]);
+    expect(res.row_count).toBe(1);
+    const call = t.calls[0] as { method: string; kwargs: { groupby: unknown[] } };
+    expect(call.method).toBe("read_group");
+    expect(call.kwargs.groupby).toEqual([]);
+  });
+
+  it("empty group_by with measures uses formatted_read_group on Odoo >= 19", async () => {
+    const t = mockTransport(19, {
+      formatted_read_group: () => [{ amount_total: 1500, __count: 12 }],
+    });
+    const res = await aggregateRecords(t, {
+      model: "sale.order",
+      group_by: [],
+      measures: ["amount_total:sum"],
+    });
+    expect(res.success).toBe(true);
+    expect(res.total_row).toBe(true);
+    const call = t.calls[0] as { method: string };
+    expect(call.method).toBe("formatted_read_group");
   });
 
   it("adds schema-drift hint when Odoo rejects a model or field name", async () => {
