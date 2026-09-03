@@ -172,11 +172,32 @@ describe("aggregateRecords", () => {
     });
     expect(res.success).toBe(true);
     expect(res.total_row).toBe(true);
+    expect(res.total_row_note).toBeTruthy();
     expect(res.group_by).toEqual([]);
     expect(res.row_count).toBe(1);
     const call = t.calls[0] as { method: string; kwargs: { groupby: unknown[] } };
     expect(call.method).toBe("read_group");
     expect(call.kwargs.groupby).toEqual([]);
+  });
+
+  it("total row ignores offset/limit/order (single row over the whole domain)", async () => {
+    const t = mockTransport(18, {
+      read_group: () => [{ amount_total_sum: 1500, __count: 12 }],
+    });
+    const res = await aggregateRecords(t, {
+      model: "sale.order",
+      group_by: [],
+      measures: ["amount_total:sum"],
+      offset: 5,
+      limit: 10,
+      order: "id",
+    });
+    expect(res.success).toBe(true);
+    expect(res.row_count).toBe(1);
+    const call = t.calls[0] as { kwargs: Record<string, unknown> };
+    expect(call.kwargs.offset).toBeUndefined();
+    expect(call.kwargs.limit).toBeUndefined();
+    expect(call.kwargs.orderby).toBeUndefined();
   });
 
   it("empty group_by with measures uses formatted_read_group on Odoo >= 19", async () => {
@@ -185,11 +206,12 @@ describe("aggregateRecords", () => {
     });
     const res = await aggregateRecords(t, {
       model: "sale.order",
-      group_by: [],
+      group_by: undefined,
       measures: ["amount_total:sum"],
     });
     expect(res.success).toBe(true);
     expect(res.total_row).toBe(true);
+    expect(res.total_row_note).toBeTruthy();
     const call = t.calls[0] as { method: string };
     expect(call.method).toBe("formatted_read_group");
   });

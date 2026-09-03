@@ -322,9 +322,11 @@ export async function aggregateRecords(
         groupby: groupBy,
         aggregates: normalizedMeasures,
       };
-      if (offset) kwargs.offset = offset;
-      if (clampedLimit != null) kwargs.limit = clampedLimit;
-      if (opts.order) kwargs.order = opts.order;
+      if (!totalRow) {
+        if (offset) kwargs.offset = offset;
+        if (clampedLimit != null) kwargs.limit = clampedLimit;
+        if (opts.order) kwargs.order = opts.order;
+      }
       rows = await transport.executeKw(opts.model, "formatted_read_group", [], kwargs);
     } else {
       const kwargs: Record<string, unknown> = {
@@ -333,9 +335,11 @@ export async function aggregateRecords(
         groupby: groupBy,
         lazy: opts.lazy ?? false,
       };
-      if (offset) kwargs.offset = offset;
-      if (clampedLimit != null) kwargs.limit = clampedLimit;
-      if (opts.order) kwargs.orderby = opts.order;
+      if (!totalRow) {
+        if (offset) kwargs.offset = offset;
+        if (clampedLimit != null) kwargs.limit = clampedLimit;
+        if (opts.order) kwargs.orderby = opts.order;
+      }
       rows = await transport.executeKw(opts.model, "read_group", [], kwargs);
     }
 

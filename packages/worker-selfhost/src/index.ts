@@ -373,7 +373,7 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
 
     this.server.tool(
       "aggregate_records",
-      "Group records server-side and aggregate measures (read_group)",
+      "Group records server-side and aggregate measures (read_group). With measures and an empty group_by, returns one total row over the whole domain. For a breakdown, group_by needs stored fields from model_facts.",
       {
         model: z.string(),
         group_by: z.array(z.string()),
