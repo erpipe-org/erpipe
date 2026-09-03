@@ -305,8 +305,11 @@ export async function aggregateRecords(
       const [field, agg] = parseMeasure(spec);
       // Odoo >= 19 formatted_read_group accepts only the literal __count aggregate;
       // __count:sum is rejected server-side with "Invalid field '__count'".
-      if (field === "__count" && major >= 19) {
-        normalizedMeasures.push("__count");
+      // Odoo < 19 also rejects '__count' as a select spec in any form (verified live
+      // on 18: "Invalid field '__count' for '__count:sum'") — count via the primary
+      // key instead; read_group still echoes the group size under the __count key.
+      if (field === "__count") {
+        normalizedMeasures.push(major >= 19 ? "__count" : "id:count");
       } else {
         normalizedMeasures.push(`${field}:${agg}`);
       }

@@ -132,7 +132,7 @@ describe("aggregateRecords", () => {
     expect(call.kwargs.aggregates).toEqual(["__count", "amount_total:sum"]);
   });
 
-  it("keeps legacy __count:sum mapping on Odoo < 19 (regression)", async () => {
+  it("maps __count to id:count on Odoo < 19 (verified live: Odoo 18 rejects __count as select spec)", async () => {
     const t = mockTransport(18);
     const res = await aggregateRecords(t, {
       model: "account.move",
@@ -144,7 +144,21 @@ describe("aggregateRecords", () => {
     const call = t.calls.find((c) => (c as { method: string }).method === "read_group") as {
       kwargs: { fields: string[] };
     };
-    expect(call.kwargs.fields).toEqual(["__count:sum"]);
+    expect(call.kwargs.fields).toEqual(["id:count"]);
+  });
+
+  it("maps __count:sum to id:count on Odoo < 19 as well", async () => {
+    const t = mockTransport(17);
+    const res = await aggregateRecords(t, {
+      model: "account.move",
+      group_by: [],
+      measures: ["__count:sum"],
+    });
+    expect(res.success).toBe(true);
+    const call = t.calls.find((c) => (c as { method: string }).method === "read_group") as {
+      kwargs: { fields: string[] };
+    };
+    expect(call.kwargs.fields).toEqual(["id:count"]);
   });
 
   it("requires group_by or measures", async () => {
