@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Japanese README (`README.ja.md`) and `docs/ja/` (tools, quickstart, security/governance) for Odoo MCP server operators.
+
 ### Changed
 
 - `aggregate_records` with an empty `group_by` plus measures (e.g. `["amount_total:sum"]`) now returns one total row over the whole domain instead of a validation error — matching Odoo's native `read_group` behavior. Without measures it still guides agents to `diagnose_access` or a grouped aggregate.

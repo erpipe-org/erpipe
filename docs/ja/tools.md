@@ -1,6 +1,6 @@
 # ERPipe ツール & プロンプト仕様書 (日本語版)
 
-ホステッド版ツール一覧（全45ツール）: [https://erpipe.com/ja/tools](https://erpipe.com/ja/tools)
+ホステッド版ツール一覧（全45ツール）: [https://erpipe.com/tools](https://erpipe.com/tools)
 
 ---
 
