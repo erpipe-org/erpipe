@@ -38,12 +38,23 @@ npm run deploy:selfhost
 | `ODOO_API_KEY` | — | API key (JSON-2 bearer) |
 | `ODOO_LOCALE` | — | Optional `context.lang` |
 | `ODOO_JSON2_DB_HEADER` | `1` | Set `0` to omit `X-Odoo-Database` |
+| `CF_ACCESS_CLIENT_ID` | — | Optional full Cloudflare Access service-token Client ID; requires the matching secret |
+| `CF_ACCESS_CLIENT_SECRET` | — | Optional service-token secret; configure with Client ID using Worker secrets |
 
 ```bash
 npx wrangler secret put ODOO_URL
 npx wrangler secret put ODOO_DB
 npx wrangler secret put ODOO_API_KEY
 ```
+
+For Odoo behind Cloudflare Access, create a service token for the Odoo hostname and include it in an Access policy whose action is **Service Auth**. Add both values using the interactive prompts below; keep the complete Client ID, including `.access` when present. Leave both variables unset for unprotected Odoo. A partial, empty or malformed pair fails before an Odoo request is sent.
+
+```bash
+npx wrangler secret put CF_ACCESS_CLIENT_ID
+npx wrangler secret put CF_ACCESS_CLIENT_SECRET
+```
+
+JSON-2 and XML-RPC send the two dedicated Access headers on every request and retain the existing Odoo authentication. Redirects are not followed. Both existing hexadecimal secrets and newer `cfast_` secrets are supported. Never put credentials in a checked-in configuration file, URL, diagnostic output or chat.
 
 ## Tools & prompts
 

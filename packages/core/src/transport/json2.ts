@@ -1,4 +1,6 @@
 import { OdooError } from "../errors.js";
+import { cloudflareAccessHeaders, CLOUDFLARE_ACCESS_HINT, summarizeOdooRedirectLocation, redactCloudflareAccessText } from "@erpipe/odoo-xmlrpc";
+import { type CloudflareAccessConfig, normalizeCloudflareAccess } from "./cloudflare-access.js";
 import { JSON2_POSITIONAL_ARG_MAP } from "./json2-map.js";
 import type { OdooTransport, OdooVersion } from "./types.js";
 import { assertSafeOdooUrl, normalizeOdooOrigin } from "./url-policy.js";
@@ -12,6 +14,7 @@ export type Json2Config = {
   timeoutMs?: number;
   maxResponseBytes?: number;
   allowHttp?: boolean;
+  cfAccess?: CloudflareAccessConfig;
 };
 
 const DEFAULT_TIMEOUT = 30_000;
@@ -24,17 +27,7 @@ export function summarizeJson2RedirectLocation(
   location: string | null,
   baseUrl?: string,
 ): string {
-  if (!location) return "";
-  try {
-    const u = new URL(location, baseUrl || "https://invalid.invalid");
-    const host = u.hostname.toLowerCase();
-    if (host.endsWith("cloudflareaccess.com") || u.pathname.includes("/cdn-cgi/access/")) {
-      return " to Cloudflare Access login";
-    }
-    return ` to ${u.origin}${u.pathname}`;
-  } catch {
-    return "";
-  }
+  return summarizeOdooRedirectLocation(location, baseUrl);
 }
 
 export function json2HttpFailure(
@@ -42,7 +35,10 @@ export function json2HttpFailure(
   status: number,
   location: string | null,
   bodyText: string,
+  cfAccess?: CloudflareAccessConfig,
 ): OdooError {
+  bodyText = redactCloudflareAccessText(bodyText, cfAccess);
+  url = redactCloudflareAccessText(url, cfAccess);
   if (status === 401 || status === 403) {
     return new OdooError(
       "AUTH_FAILED",
@@ -50,10 +46,10 @@ export function json2HttpFailure(
     );
   }
   if (status >= 300 && status < 400) {
-    const dest = summarizeJson2RedirectLocation(location, url);
+    const dest = redactCloudflareAccessText(summarizeJson2RedirectLocation(location, url), cfAccess);
     return new OdooError(
       "TRANSPORT_ERROR",
-      `JSON-2 ${url} HTTP ${status} redirect${dest} (redirects are not followed). The host may be login, SSO, or Cloudflare Access — check the Odoo URL or allow JSON-2/XML-RPC without a browser login.`,
+      `JSON-2 ${url} HTTP ${status} redirect${dest} (redirects are not followed). Check the Odoo URL. ${CLOUDFLARE_ACCESS_HINT}`,
     );
   }
   return new OdooError(
@@ -106,6 +102,7 @@ export class Json2Transport implements OdooTransport {
   private readonly json2DbHeader: boolean;
   private readonly timeoutMs: number;
   private readonly maxResponseBytes: number;
+  private readonly cfAccess?: CloudflareAccessConfig;
   private versionCache: OdooVersion | null = null;
 
   constructor(config: Json2Config) {
@@ -117,6 +114,7 @@ export class Json2Transport implements OdooTransport {
     this.json2DbHeader = config.json2DbHeader ?? true;
     this.timeoutMs = config.timeoutMs ?? DEFAULT_TIMEOUT;
     this.maxResponseBytes = config.maxResponseBytes ?? DEFAULT_MAX_BYTES;
+    this.cfAccess = normalizeCloudflareAccess(config.cfAccess);
   }
 
   async connect(): Promise<void> {
@@ -125,24 +123,22 @@ export class Json2Transport implements OdooTransport {
 
   async serverVersion(): Promise<OdooVersion> {
     if (this.versionCache) return this.versionCache;
-    // Odoo exposes version via /web/version or session; JSON-2 path varies.
-    // Prefer ir.module.module is overkill — use res.users context + optional endpoint.
-    try {
-      const res = await this.fetchJson(`${this.origin}/web/version`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: "{}",
-      });
-      const raw =
-        typeof res === "object" && res && "version" in res
-          ? String((res as { version: unknown }).version)
-          : String(res);
-      this.versionCache = parseVersion(raw);
-      return this.versionCache;
-    } catch {
-      this.versionCache = { major: 19, minor: 0, raw: "unknown" };
-      return this.versionCache;
+    // This public Odoo web route uses JSON-RPC even when ORM calls use JSON-2.
+    // Do not turn a failed probe into a fabricated Odoo 19 version.
+    const response = await this.fetchJson(`${this.origin}/web/webclient/version_info`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...cloudflareAccessHeaders(this.cfAccess) },
+      body: JSON.stringify({ jsonrpc: "2.0", method: "call", params: {}, id: 1 }),
+    });
+    const result = response && typeof response === "object" && "result" in response
+      ? (response as { result: unknown }).result : null;
+    const raw = result && typeof result === "object" && "server_version" in result
+      ? (result as { server_version: unknown }).server_version : null;
+    if (typeof raw !== "string" || !parseVersion(raw).major) {
+      throw new OdooError("TRANSPORT_ERROR", "Odoo returned an invalid version response.");
     }
+    this.versionCache = parseVersion(raw);
+    return this.versionCache;
   }
 
   async executeKw(
@@ -176,6 +172,7 @@ export class Json2Transport implements OdooTransport {
       Authorization: `bearer ${this.apiKey}`,
       "Content-Type": "application/json",
       Accept: "application/json",
+      ...cloudflareAccessHeaders(this.cfAccess),
     };
     if (this.json2DbHeader && this.db) {
       headers["X-Odoo-Database"] = this.db;
@@ -194,12 +191,12 @@ export class Json2Transport implements OdooTransport {
       });
       if (res.status >= 300 && res.status < 400) {
         await res.body?.cancel();
-        throw json2HttpFailure(url, res.status, res.headers.get("location"), "");
+        throw json2HttpFailure(url, res.status, res.headers.get("location"), "", this.cfAccess);
       }
       const buf = await readBodyCapped(res, this.maxResponseBytes);
       const text = new TextDecoder().decode(buf);
       if (!res.ok) {
-        throw json2HttpFailure(url, res.status, res.headers.get("location"), text);
+        throw json2HttpFailure(url, res.status, res.headers.get("location"), text, this.cfAccess);
       }
       if (!text) return null;
       try {
@@ -207,7 +204,7 @@ export class Json2Transport implements OdooTransport {
       } catch {
         throw new OdooError(
           "TRANSPORT_ERROR",
-          `JSON-2 returned invalid JSON: ${text.slice(0, 200)}`,
+          `JSON-2 returned invalid JSON: ${redactCloudflareAccessText(text, this.cfAccess).slice(0, 200)}`,
         );
       }
     } catch (e) {
@@ -215,7 +212,7 @@ export class Json2Transport implements OdooTransport {
       if (e instanceof Error && e.name === "AbortError") {
         throw new OdooError("TIMEOUT", `JSON-2 request timed out after ${this.timeoutMs}ms`);
       }
-      throw new OdooError("CONNECTION_FAILED", e instanceof Error ? e.message : String(e));
+      throw new OdooError("CONNECTION_FAILED", redactCloudflareAccessText(e instanceof Error ? e.message : String(e), this.cfAccess));
     } finally {
       clearTimeout(timer);
     }

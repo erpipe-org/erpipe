@@ -170,6 +170,7 @@ export type {
 } from "./transport/types.js";
 export { assertSafeOdooUrl, normalizeOdooOrigin } from "./transport/url-policy.js";
 export { type XmlRpcConfig, XmlRpcTransport } from "./transport/xmlrpc.js";
+export { type CloudflareAccessConfig, normalizeCloudflareAccess } from "./transport/cloudflare-access.js";
 
 /** Cloud tool surface: D14 (23) + read_attachment + render_report + model_facts + get_current_context. */
 export const CLOUD_V1_TOOL_COUNT = 27;

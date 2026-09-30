@@ -52,9 +52,9 @@ describe("json2HttpFailure", () => {
     expect(err.message).not.toContain("<html>");
   });
 
-  it("keeps origin and path for ordinary redirects", () => {
+  it("keeps only a known login path for ordinary redirects", () => {
     expect(summarizeJson2RedirectLocation("https://odoo.example.com/web/login?db=x")).toBe(
-      " to https://odoo.example.com/web/login",
+      " to /web/login",
     );
   });
 
@@ -65,7 +65,7 @@ describe("json2HttpFailure", () => {
       "/web/login?db=secret",
       "<html>ignored</html>",
     );
-    expect(err.message).toContain(" to https://odoo.example.com/web/login");
+    expect(err.message).toContain(" to /web/login");
     expect(err.message).not.toContain("secret");
   });
 });

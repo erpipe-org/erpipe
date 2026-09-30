@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Optional Cloudflare Access service-token authentication for JSON-2 and XML-RPC, including version and authentication requests. Core `0.1.3` and XML-RPC `0.1.2` accept the typed `cfAccess` pair; self-host uses `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET` together.
+- Access credentials are validated without restricting secrets to the older hexadecimal format. Redirect errors provide service-token guidance without following the redirect or exposing its payload.
 - Japanese README (`README.ja.md`) and `docs/ja/` (tools, quickstart, security/governance) for Odoo MCP server operators.
 
 ### Changed
@@ -37,6 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Connection error messages now omit untrusted redirect hostnames, keeping service-token values out of diagnostics even when a proxy changes their letter casing.
 - JSON-2 HTTP 3xx now reports the redirect target (Cloudflare Access / login) instead of dumping HTML.
 - Self-host worker now actually exposes `model_facts` — it was listed but not registered, so agents calling it got "unknown tool".
 - Cloud parity harness surface updated to the current 27-tool set (`npm run parity:ts` passes again; also runs in CI now).

@@ -1,5 +1,6 @@
 import { XmlRpcClient } from "@erpipe/odoo-xmlrpc";
 import { OdooError } from "../errors.js";
+import { type CloudflareAccessConfig, normalizeCloudflareAccess } from "./cloudflare-access.js";
 import type { OdooTransport, OdooVersion } from "./types.js";
 import { assertSafeOdooUrl, normalizeOdooOrigin } from "./url-policy.js";
 
@@ -11,6 +12,7 @@ export type XmlRpcConfig = {
   locale?: string;
   timeoutMs?: number;
   allowHttp?: boolean;
+  cfAccess?: CloudflareAccessConfig;
 };
 
 export class XmlRpcTransport implements OdooTransport {
@@ -28,6 +30,7 @@ export class XmlRpcTransport implements OdooTransport {
     this.client = new XmlRpcClient({
       baseUrl: origin,
       timeoutMs: config.timeoutMs ?? 30_000,
+      cfAccess: normalizeCloudflareAccess(config.cfAccess),
     });
     this.db = config.db;
     this.username = config.username;

@@ -50,6 +50,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { McpAgent } from "agents/mcp";
 import { z } from "zod";
 import { createAuthApp } from "./auth";
+import { cloudflareAccessFromEnv } from "./cloudflare-access";
 import { installCloudV1ContractCompatibility } from "./mcp-contracts";
 import { registerResources } from "./resources";
 import { mcpPath, parseSlugFromPath } from "./routes";
@@ -73,6 +74,8 @@ export type Env = {
   ODOO_TRANSPORT?: string;
   ODOO_LOCALE?: string;
   ODOO_JSON2_DB_HEADER?: string;
+  CF_ACCESS_CLIENT_ID?: string;
+  CF_ACCESS_CLIENT_SECRET?: string;
   ODOO_MCP_ENABLE_WRITES?: string;
   ODOO_MCP_ALLOW_UNKNOWN_METHODS?: string;
   ODOO_MCP_FIELD_POLICY_JSON?: string;
@@ -90,6 +93,7 @@ function makeTransport(env: Env): OdooTransport | null {
   if (!url || !db) return null;
 
   const transportPref = (env.ODOO_TRANSPORT ?? "").toLowerCase();
+  const cfAccess = cloudflareAccessFromEnv(env);
   const apiKey = env.ODOO_API_KEY?.trim();
   const password = env.ODOO_PASSWORD?.trim() || apiKey;
   const username = env.ODOO_USERNAME?.trim();
@@ -106,6 +110,7 @@ function makeTransport(env: Env): OdooTransport | null {
       locale: env.ODOO_LOCALE,
       json2DbHeader: env.ODOO_JSON2_DB_HEADER !== "0",
       allowHttp: true,
+      cfAccess,
     });
   }
 
@@ -125,6 +130,7 @@ function makeTransport(env: Env): OdooTransport | null {
     password,
     locale: env.ODOO_LOCALE,
     allowHttp: true,
+    cfAccess,
   });
 }
 

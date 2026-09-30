@@ -26,4 +26,5 @@ export type ConnectionConfig = {
   transport: "xmlrpc" | "json2" | "auto";
   locale?: string;
   json2DbHeader?: boolean;
+  cfAccess?: import("./cloudflare-access.js").CloudflareAccessConfig;
 };

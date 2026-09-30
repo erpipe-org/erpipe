@@ -1,6 +1,6 @@
 # Tool & prompt catalog
 
-Public HTML catalog (hosted 43-tool list, dated): [https://erpipe.com/tools](https://erpipe.com/tools)
+Public HTML catalog (hosted 46-tool contract, 2026-09-18): [https://erpipe.com/tools](https://erpipe.com/tools)
 
 Source of truth in code:
 
@@ -9,7 +9,7 @@ Source of truth in code:
 | Core phase tools (`PHASE1`…`PHASE4`) | **27** | `@erpipe/core` (`packages/core`) |
 | Prompts | **7** | `CLOUD_V1_PROMPTS` |
 | MCP resources | **5** | `CLOUD_V1_RESOURCES` |
-| Hosted workspace MCP | **43 tools** | `ALL_TOOLS` in erpipe-cloud `agent/constants.ts` |
+| Hosted workspace MCP | **46 tools** | `ALL_TOOLS` in erpipe-cloud `agent/constants.ts` |
 | Self-host example | **28 tools** (27 phase + `ping`) | `@erpipe/worker-selfhost` |
 
 Python parity contracts still pin the original **D14 23-tool** names; TypeScript adds `model_facts`, `read_attachment`, `render_report`, and `get_current_context` on the core phase lists (`CLOUD_V1_TOOL_COUNT = 27`).
@@ -20,12 +20,13 @@ Python parity contracts still pin the original **D14 23-tool** names; TypeScript
 27 phase
 + ping
 + list_instances, search_across_instances, aggregate_across_instances, accounting_health_across_instances
-+ create_instance, update_instance, rotate_instance_credentials, delete_instance
++ create_instance, update_instance, rotate_instance_credentials, update_instance_cloudflare_access, delete_instance
++ preflight_odoo_capability, execute_approved_odoo_capability
 + get_write_approval_status
 + list_odoo_events, ack_odoo_event
 + remember_episode, recall_memory, forget_memory
 + execute_named_verb
-= 43
+= 46
 ```
 
 Every Odoo-bound hosted tool requires an explicit `instance` key (`list_instances` to discover). Lifecycle tools require OAuth scope `erpipe:write`.
@@ -81,7 +82,7 @@ Writes require host policy. Prefer **preview → validate → execute**. On host
 | `business_pack_report` | Business pack summary report |
 | `render_report` | Render a report payload (e.g. base64) |
 
-## Tools — hosted only (16)
+## Tools — hosted additions (18) and shared ping
 
 ### Common
 
@@ -119,9 +120,21 @@ There are **no** cross-instance write tools.
 | `create_instance` | Create instance (HTTPS preflight + auth probe) |
 | `update_instance` | Label / pause-resume (`enabled`) |
 | `rotate_instance_credentials` | Rotate stored credentials |
+| `update_instance_cloudflare_access` | Owner-only set/clear of a service-token pair. Set accepts an optional new Odoo `password` to recover both credentials together; otherwise preflights with the saved credential. Clear requires `confirm: true` and no credentials. Returns configured status only. |
 | `delete_instance` | Delete instance + encrypted secrets |
 
 Governance toggles (`writes_enabled`, `write_mode`, field policy, model allowlist, named verbs) stay dashboard-only.
+
+`create_instance` also accepts optional `access_client_id` and `access_client_secret` together; supplying the pair requires workspace owner access. `update_instance_cloudflare_access` takes `instance`, `action: "set"` with both credentials, or `action: "clear"` with `confirm: true` and no credentials. Both operations require `erpipe:write`. Failed verification preserves the old pair. Paused instances can be configured; revoked instances cannot. No saved Client ID or secret is returned.
+
+When both the Odoo credential and Access token have expired or changed, set may include a nonempty `password` containing the new Odoo password/API key. ERPipe verifies both new credentials together and stores them atomically on the existing connection. Omit `password` to keep the stored Odoo credential; clear rejects this field. Use protected runtime inputs, never credentials pasted into a conversation.
+
+### Optional Odoo capability approval
+
+| Tool | Purpose |
+|------|---------|
+| `preflight_odoo_capability` | Discover and preflight a capability advertised by the optional companion addon without changing Odoo. |
+| `execute_approved_odoo_capability` | Execute after owner approval and a fresh capability fingerprint check. |
 
 ### Agent memory (per signed-in user)
 
@@ -170,3 +183,7 @@ Ingress: `POST /hooks/{slug}` with the connection webhook secret.
 | JSON-2 | API key bearer | `Json2Transport` |
 
 URL policy rejects unsafe origins (SSRF guard) before calling Odoo. Hosted product rechecks public-unicast DNS at create, session open, and per-call boundaries.
+
+Both transports accept `cfAccess: { clientId, clientSecret }`. They construct only `CF-Access-Client-Id` and `CF-Access-Client-Secret`, including on authentication and version requests, and never follow redirects. The Odoo credential remains separate. Self-host uses `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET` together. Configure the token in a **Service Auth** policy for the Odoo hostname; older hexadecimal and newer `cfast_` secrets are both supported.
+
+JSON-2 version discovery uses the public `/web/webclient/version_info` JSON-RPC route and validates `result.server_version`. A blocked or invalid probe does not fabricate a version.

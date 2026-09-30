@@ -25,7 +25,7 @@ Open-source **TypeScript** building blocks for **remote MCP** access to [Odoo](h
 - Talk to Odoo from ChatGPT, Codex CLI, Claude Code, Gemini CLI, Antigravity CLI, Grok, Cursor, and custom MCP agents over a stable URL shape
 - Workers-safe XML-RPC + JSON-2 transports
 - **Gated writes** (preview → approve → execute) with field policy
-- Shared **27-tool + 7-prompt** core surface in `@erpipe/core` (D14 parity set of 23 plus `model_facts`, `read_attachment`, `render_report`, `get_current_context`) — hosted workspace is **43 tools** (multi-instance, lifecycle, webhook events, per-user memory, named verbs, `ping`) — public catalog: [erpipe.com/tools](https://erpipe.com/tools) — see [docs/tools.md](docs/tools.md)
+- Shared **27-tool + 7-prompt** core surface in `@erpipe/core` (D14 parity set of 23 plus `model_facts`, `read_attachment`, `render_report`, `get_current_context`). The hosted workspace adds multi-instance routing, lifecycle, webhook events, memory and approval controls. Use the dated [hosted catalog](https://erpipe.com/tools) for its current surface, and [docs/tools.md](docs/tools.md) for this repository.
 
 ## Status
 
@@ -34,7 +34,7 @@ Open-source **TypeScript** building blocks for **remote MCP** access to [Odoo](h
 | Hosted workspace `/mcp` contract | Implemented in the private cloud control plane |
 | Self-host `/{slug}/mcp` example | Proven — see [SPIKE.md](SPIKE.md) |
 | Core surface | **27 tools + 7 prompts + 5 resources** in `@erpipe/core` |
-| Hosted surface | **43 tools + 7 prompts** at `mcp.erpipe.com/mcp` |
+| Hosted surface | Current tool and prompt coverage: [hosted catalog](https://erpipe.com/tools), at `mcp.erpipe.com/mcp` |
 | Pure parity harness | `npm run parity` — [PARITY.md](PARITY.md) |
 | Live smoke (Odoo 16–19) | `npm run smoke:live` — [SMOKE.md](SMOKE.md) |
 
