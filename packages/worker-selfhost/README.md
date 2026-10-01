@@ -64,6 +64,13 @@ Surface is assembled from `PHASE1_TOOLS` … `PHASE4_TOOLS` (27) plus `ping`. Ho
 
 Optional `ODOO_MCP_MODEL_ALLOWLIST_JSON`: empty/`{}` = open (current behavior). A non-empty `models` list restricts search/read/write/`execute_method` to listed models and ops. Malformed JSON fail-closes until fixed.
 
+`ODOO_MCP_FIELD_POLICY_JSON` uses the single-tenant `field_acl.default` namespace,
+regardless of the URL slug. Malformed JSON refuses field output until corrected.
+Any read restriction disables opaque PDF downloads, including raw Bridge method
+calls. For `ir.attachment`, denying `datas` or `raw` blocks both content names;
+a restrictive allow rule must permit both. Metadata-only reads keep their field
+rules and do not fetch binary content.
+
 ## Protocol notes
 
 See [SPIKE.md](../../SPIKE.md) for the `/{slug}/mcp` contract, PRM path, and audience binding rules.

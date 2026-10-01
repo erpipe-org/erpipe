@@ -28,6 +28,7 @@ import {
   ModelAllowlist,
   modelFacts,
   type OdooTransport,
+  OdooError,
   PHASE1_TOOLS,
   PHASE2_TOOLS,
   PHASE3_TOOLS,
@@ -181,11 +182,16 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
         fieldPolicy = FieldPolicy.fromDoc(
           JSON.parse(this.env.ODOO_MCP_FIELD_POLICY_JSON) as object,
         );
-      } catch (e) {
+      } catch {
         console.warn(
-          "ODOO_MCP_FIELD_POLICY_JSON is set but could not be parsed; falling back to the default field policy.",
-          e instanceof Error ? e.message : e,
+          "ODOO_MCP_FIELD_POLICY_JSON could not be parsed; refusing field output until it is fixed.",
         );
+        fieldPolicy = FieldPolicy.fromDoc({ field_acl: { default: { "*": { mode: "allow", fields: [] } } } });
+        if (transport) {
+          const refuse = async () => { throw new OdooError("ACCESS_DENIED", "Invalid ODOO_MCP_FIELD_POLICY_JSON; Odoo calls are disabled until it is corrected."); };
+          transport.executeKw = refuse;
+          transport.serverVersion = refuse;
+        }
       }
     }
     let modelAllowlist = ModelAllowlist.open();
@@ -480,7 +486,7 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
       },
       async (args) => {
         if (!transport) return noOdoo();
-        return textResult(await readAttachment(transport, { ...args, modelAllowlist }));
+        return textResult(await readAttachment(transport, { ...args, modelAllowlist, fieldPolicy, instance: "default" }));
       },
     );
 
@@ -567,7 +573,7 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
 
     this.server.tool(
       "execute_method",
-      "Run a non-CRUD method. NEVER search_read/search_count/read (use search_records/read_record) or create/write/unlink (use preview_write). Pass all ids in one args=[[id1,id2,...]].",
+      "Run a non-CRUD method. NEVER search_read/search_count/read (use search_records/read_record) or create/write/unlink (use preview_write). Batch records: JSON2 args=[] with kwargs={ids:[id1,id2,...],...namedParams}; XMLRPC args=[[id1,id2,...]]. JSON2 api.model methods use named kwargs without ids. Writes and method allowlist gates apply.",
       {
         model: z.string(),
         method: z.string(),
@@ -579,6 +585,8 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
         return textResult(
           await executeMethod(transport, {
             ...args,
+            instance: "default",
+            fieldPolicy,
             writesEnabled,
             allowUnknownMethods: allowUnknown,
             modelAllowlist,
@@ -599,6 +607,7 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
         base_url: z.string().optional(),
         database: z.string().optional(),
         include_database_header: z.boolean().optional(),
+        target_version: z.string().optional().describe("Target Odoo version; needed for positional read_group on Odoo 20."),
       },
       async (args) => textResult(generateJson2Payload(args)),
     );
@@ -658,7 +667,7 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
       },
       async (args) => {
         if (!transport) return noOdoo();
-        return textResult(await renderReport(transport, { ...args, modelAllowlist }));
+        return textResult(await renderReport(transport, { ...args, modelAllowlist, fieldPolicy, instance: "default" }));
       },
     );
 

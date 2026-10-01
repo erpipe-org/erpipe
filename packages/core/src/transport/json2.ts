@@ -1,7 +1,7 @@
 import { OdooError } from "../errors.js";
 import { cloudflareAccessHeaders, CLOUDFLARE_ACCESS_HINT, summarizeOdooRedirectLocation, redactCloudflareAccessText } from "@erpipe/odoo-xmlrpc";
 import { type CloudflareAccessConfig, normalizeCloudflareAccess } from "./cloudflare-access.js";
-import { JSON2_POSITIONAL_ARG_MAP } from "./json2-map.js";
+import { json2PositionalArgNames } from "./json2-map.js";
 import type { OdooTransport, OdooVersion } from "./types.js";
 import { assertSafeOdooUrl, normalizeOdooOrigin } from "./url-policy.js";
 
@@ -62,11 +62,12 @@ export function buildJson2Payload(
   method: string,
   args: unknown[],
   kwargs: Record<string, unknown> = {},
+  major = 19,
 ): Record<string, unknown> {
   const payload: Record<string, unknown> = { ...kwargs };
   if (!args.length) return payload;
 
-  const argNames = JSON2_POSITIONAL_ARG_MAP[method];
+  const argNames = json2PositionalArgNames(method, major);
   if (!argNames) {
     throw new OdooError(
       "TRANSPORT_ERROR",
@@ -158,7 +159,8 @@ export class Json2Transport implements OdooTransport {
         merged = { ...merged, context: ctx };
       }
     }
-    const payload = buildJson2Payload(method, args, merged);
+    const major = method === "read_group" && args.length ? (await this.serverVersion()).major : 19;
+    const payload = buildJson2Payload(method, args, merged, major);
     const endpoint = `${this.origin}/json/2/${model}/${method}`;
     return this.fetchJson(endpoint, {
       method: "POST",

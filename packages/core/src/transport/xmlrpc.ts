@@ -62,6 +62,9 @@ export class XmlRpcTransport implements OdooTransport {
     args: unknown[],
     kwargs: Record<string, unknown> = {},
   ): Promise<unknown> {
+    if (["action_archive", "action_unarchive", "toggle_active"].includes(method)) {
+      throw new OdooError("VALIDATION_ERROR", "Standard archive methods return None, which Odoo XML-RPC cannot serialize. Use the gated write path to set active instead.", "preview_write → validate_write → execute_approved_write with values={active:false|true}; do not replay a prior XML-RPC fault.");
+    }
     const uid = await this.ensureUid();
     let merged = { ...kwargs };
     if (this.locale) {

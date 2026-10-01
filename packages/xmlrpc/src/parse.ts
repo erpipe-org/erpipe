@@ -8,7 +8,8 @@ const parser = new XMLParser({
   ignoreAttributes: false,
   processEntities: false,
   htmlEntities: false,
-  trimValues: true,
+  trimValues: false,
+  parseTagValue: false,
   // Force list semantics for repeating XML-RPC nodes
   isArray: (name) => name === "param" || name === "member" || name === "value" || name === "data",
 });
@@ -23,6 +24,7 @@ export class XmlRpcFault extends Error {
 }
 
 export function parseMethodResponse(xml: string): unknown {
+  if (/<!\s*(?:DOCTYPE|ENTITY)\b/i.test(xml)) throw new Error("XML-RPC DTD/entity definitions are not allowed");
   const doc = parser.parse(xml);
   const root = doc.methodResponse;
   if (!root) {
@@ -49,15 +51,25 @@ function first(node: unknown): unknown {
   return Array.isArray(node) ? node[0] : node;
 }
 
+function xmlText(value: unknown): string {
+  const named: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+  return String(value ?? "").replace(/&(amp|lt|gt|quot|apos|#x[0-9a-f]+|#[0-9]+);/gi, (_whole, entity: string) => {
+    if (entity[0] !== "#") return named[entity.toLowerCase()]!;
+    const code = entity[1]?.toLowerCase() === "x" ? Number.parseInt(entity.slice(2), 16) : Number.parseInt(entity.slice(1), 10);
+    if (code < 1 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) throw new Error("Invalid XML character reference");
+    return String.fromCodePoint(code);
+  });
+}
+
 function unwrapValue(node: unknown): unknown {
   if (node == null) return null;
   const n = first(node);
   if (n == null) return null;
-  if (typeof n !== "object") return n;
+  if (typeof n !== "object") return typeof n === "string" ? xmlText(n) : n;
 
   const o = n as Record<string, unknown>;
 
-  if ("string" in o) return o.string == null ? "" : String(o.string);
+  if ("string" in o) return xmlText(o.string);
   if ("int" in o || "i4" in o) return Number(o.int ?? o.i4);
   if ("i8" in o) return Number(o.i8);
   if ("double" in o) return Number(o.double);
@@ -88,7 +100,7 @@ function unwrapValue(node: unknown): unknown {
     const out: Record<string, unknown> = {};
     for (const m of list) {
       const mem = m as { name?: string; value?: unknown };
-      const name = String(mem.name ?? "");
+      const name = xmlText(mem.name);
       out[name] = unwrapValue(first(mem.value));
     }
     return out;

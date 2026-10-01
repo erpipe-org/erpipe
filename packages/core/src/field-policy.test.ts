@@ -168,4 +168,13 @@ describe("FieldPolicy", () => {
       }).restrictsReads("east"),
     ).toBe(false);
   });
+  it("treats raw/datas as the same protected content for read and write", () => {
+    for (const rule of [{ mode: "deny", fields: ["datas"] }, { mode: "deny", fields: ["raw"] }, { mode: "allow", fields: ["datas"] }, { mode: "allow", fields: ["raw"] }] as const) {
+      const p = FieldPolicy.fromDoc({ field_acl: { default: { "ir.attachment": { ...rule, fields: [...rule.fields] } } } });
+      expect(p.filterFields("default", "ir.attachment", ["id", "raw", "datas"])).toEqual([["id"], ["raw", "datas"]]);
+      expect(p.deniedWriteFields("default", "ir.attachment", ["raw", "datas"])).toEqual(["raw", "datas"]);
+    }
+    const p = FieldPolicy.fromDoc({ field_acl: { default: { "ir.attachment": { mode: "allow", fields: ["raw", "datas"] } } } });
+    expect(p.filterFields("default", "ir.attachment", ["raw", "datas", "name"])).toEqual([["raw", "datas"], ["name"]]);
+  });
 });

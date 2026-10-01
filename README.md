@@ -36,7 +36,7 @@ Open-source **TypeScript** building blocks for **remote MCP** access to [Odoo](h
 | Core surface | **27 tools + 7 prompts + 5 resources** in `@erpipe/core` |
 | Hosted surface | Current tool and prompt coverage: [hosted catalog](https://erpipe.com/tools), at `mcp.erpipe.com/mcp` |
 | Pure parity harness | `npm run parity` — [PARITY.md](PARITY.md) |
-| Live smoke (Odoo 16–19) | `npm run smoke:live` — [SMOKE.md](SMOKE.md) |
+| Live smoke (Odoo 16–20 Community) | `npm run smoke:live` — [SMOKE.md](SMOKE.md); Odoo 20 is a locally verified release candidate |
 
 **Pins:**
 
@@ -58,7 +58,13 @@ Open-source **TypeScript** building blocks for **remote MCP** access to [Odoo](h
 - **Node.js ≥ 20** (CI uses 22 — [`.nvmrc`](.nvmrc))
 - npm
 - Optional: Cloudflare account for `deploy:selfhost`
-- Optional: Odoo 16–19 for live smoke
+- Optional: Odoo 16–20 Community for live smoke
+
+The Odoo 20 candidate uses JSON-2 with a dedicated RPC API key. Local checks cover
+reads, schema, aggregation, HR dates, attachments and gated writes, plus hosted
+owner approval and the optional 20.0 Bridge. Enterprise, Odoo.sh, Odoo Online and
+custom modules need separate qualification. PDF rendering requires the matching
+Bridge; see [the tool limits](docs/tools.md#odoo-20-community-candidate).
 
 ## Install
 

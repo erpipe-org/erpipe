@@ -24,6 +24,11 @@ describe("classifyMethodSafety", () => {
 });
 
 describe("generate_json2_payload", () => {
+  it("maps the Odoo 20 public read_group signature", () => {
+    const result = generateJson2Payload({ model: "res.partner", method: "read_group", target_version: "20.0", args: [[], ["company_id"], ["__count"]] });
+    expect(result.success).toBe(true);
+    expect(result.body).toEqual({ domain: [], groupby: ["company_id"], aggregates: ["__count"] });
+  });
   it("maps search_read positionals to named body", () => {
     const r = generateJson2Payload({
       model: "res.partner",

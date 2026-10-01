@@ -3,6 +3,8 @@
  */
 
 import { OdooError } from "../errors.js";
+import { binaryBase64 } from "../binary.js";
+import { FieldPolicy } from "../field-policy.js";
 import { modelOpDenied, type ModelAllowlist } from "../model-allowlist.js";
 import { buildJson2Payload } from "../transport/json2.js";
 import { JSON2_POSITIONAL_ARG_MAP } from "../transport/json2-map.js";
@@ -407,14 +409,12 @@ export async function searchHolidays(
     if (!/^\d{4}-\d{2}-\d{2}$/.test(opts.end_date)) {
       return { success: false, error: "Invalid end_date format. Use YYYY-MM-DD." };
     }
-    const start = new Date(`${opts.start_date}T00:00:00Z`);
-    const adjusted = new Date(start.getTime() - 86400000);
-    const adjustedStart = adjusted.toISOString().slice(0, 10);
-    const domain: unknown[] = [
-      "&",
-      ["start_datetime", "<=", `${opts.end_date} 22:59:59`],
-      ["stop_datetime", ">=", `${adjustedStart} 23:00:00`],
-    ];
+    const modern = (await transport.serverVersion()).major >= 20;
+    const adjustedStart = new Date(new Date(`${opts.start_date}T00:00:00Z`).getTime() - 86400000).toISOString().slice(0, 10);
+    // Odoo 20 requests carry local dates; reader-timezone clock fields are not UTC aliases.
+    const domain: unknown[] = modern
+      ? ["&", ["request_date_from", "<=", opts.end_date], ["request_date_to", ">=", opts.start_date]]
+      : ["&", ["start_datetime", "<=", `${opts.end_date} 22:59:59`], ["stop_datetime", ">=", `${adjustedStart} 23:00:00`]];
     if (opts.employee_id) {
       domain.push(["employee_id", "=", opts.employee_id]);
     }
@@ -456,7 +456,7 @@ export function diagnoseOdooCall(opts: {
   let json2: unknown = null;
   let json2Ready = true;
   try {
-    const body = buildJson2Payload(opts.method, args, kwargs);
+    const body = buildJson2Payload(opts.method, args, kwargs, Number.parseInt(opts.target_version ?? "19", 10) || 19);
     json2 = {
       endpoint: `/json/2/${opts.model}/${opts.method}`,
       body,
@@ -627,18 +627,24 @@ export async function diagnoseAccess(
       modelMeta = null;
     }
 
+    const unifiedAccess = (await transport.serverVersion()).major >= 20;
+    const accessModel = unifiedAccess ? "ir.access" : "ir.model.access";
     let accessRows: unknown[] = [];
+    let accessAvailable = false;
     try {
       accessRows = (await transport.executeKw(
-        "ir.model.access",
+        accessModel,
         "search_read",
         [[["model_id.model", "=", opts.model]]],
         {
-          fields: ["name", "perm_read", "perm_write", "perm_create", "perm_unlink", "group_id"],
+          fields: unifiedAccess
+            ? ["name", "operation", "domain", "kind", "group_id", "for_read", "for_write", "for_create", "for_unlink"]
+            : ["name", "perm_read", "perm_write", "perm_create", "perm_unlink", "group_id"],
           limit,
         },
       )) as unknown[];
       if (!Array.isArray(accessRows)) accessRows = [];
+      accessAvailable = true;
     } catch {
       accessRows = [];
     }
@@ -653,6 +659,7 @@ export async function diagnoseAccess(
       count_match: opts.expected_count == null ? null : visibleCount === opts.expected_count,
       model_meta: modelMeta,
       access_lines: accessRows,
+      access_metadata: { model: accessModel, available: accessAvailable },
       notes: [
         "Never uses sudo; reflects current Odoo credentials only.",
         "visible_count is search_count under current ACL + record rules.",
@@ -682,6 +689,8 @@ export async function readAttachment(
     max_bytes?: number;
     include_datas?: boolean;
     modelAllowlist?: ModelAllowlist;
+    fieldPolicy?: FieldPolicy;
+    instance?: string;
   } = {},
 ): Promise<ToolResult> {
   try {
@@ -692,7 +701,12 @@ export async function readAttachment(
       ABS_MAX_ATTACHMENT_BYTES,
     );
     const includeDatas = opts.include_datas !== false;
-    const metaFields = [
+    const policy = opts.fieldPolicy ?? new FieldPolicy();
+    const instance = opts.instance ?? "default";
+    if (opts.attachment_id != null && includeDatas && policy.filterFields(instance, "ir.attachment", ["datas", "raw"])[1].length) {
+      return { success: false, tool: "read_attachment", code: "FIELD_POLICY_DENIED", datas_included: false, error: "Field policy denies attachment content (datas/raw)." };
+    }
+    const [metaFields] = policy.filterFields(instance, "ir.attachment", [
       "id",
       "name",
       "mimetype",
@@ -703,7 +717,7 @@ export async function readAttachment(
       "res_id",
       "create_date",
       "write_date",
-    ];
+    ]);
 
     // List mode: metadata only (never bulk-fetch datas)
     if (opts.attachment_id == null) {
@@ -757,7 +771,7 @@ export async function readAttachment(
     const fileSize = Number(meta.file_size ?? 0);
     const type = String(meta.type ?? "binary");
 
-    const base = {
+    const [base] = policy.redactRecord(instance, "ir.attachment", {
       id: meta.id,
       name: meta.name,
       mimetype: meta.mimetype,
@@ -768,7 +782,7 @@ export async function readAttachment(
       res_id: meta.res_id ?? null,
       create_date: meta.create_date ?? null,
       write_date: meta.write_date ?? null,
-    };
+    });
 
     if (type === "url") {
       return {
@@ -803,19 +817,19 @@ export async function readAttachment(
       };
     }
 
+    const contentField = (await transport.serverVersion()).major >= 20 ? "raw" : "datas";
     const full = (await transport.executeKw("ir.attachment", "read", [[id]], {
-      fields: [...metaFields, "datas"],
+      fields: [...metaFields, contentField],
     })) as Record<string, unknown>[];
     const row = full?.[0] ?? meta;
-    const datas = row.datas;
-    // Odoo returns base64 string; empty/false when missing
-    const b64 =
-      typeof datas === "string" && datas.length > 0 ? datas : datas ? String(datas) : null;
+    const datas = row[contentField];
+    const b64 = binaryBase64(datas);
+    if (datas && !b64) throw new OdooError("TRANSPORT_ERROR", "Odoo returned an unsupported binary payload.");
 
     // Defense-in-depth: reject oversized base64 even if file_size was wrong
     if (b64) {
       // base64 expands ~4/3; estimate decoded size
-      const approxDecoded = Math.floor((b64.length * 3) / 4);
+      const approxDecoded = Math.floor((b64.length * 3) / 4) - (b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0);
       if (approxDecoded > maxBytes) {
         return {
           success: false,

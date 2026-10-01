@@ -15,6 +15,12 @@ export const JSON2_POSITIONAL_ARG_MAP: Record<string, readonly string[]> = {
   message_post: ["ids"],
 };
 
+export function json2PositionalArgNames(method: string, major = 19): readonly string[] | undefined {
+  return method === "read_group" && major >= 20
+    ? ["domain", "groupby", "aggregates", "having", "offset", "limit", "order"]
+    : JSON2_POSITIONAL_ARG_MAP[method];
+}
+
 export const FIELDS_GET_ATTRIBUTES = [
   "string",
   "help",

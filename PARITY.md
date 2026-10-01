@@ -19,7 +19,7 @@ npm run parity:ts
 
 | Tool / surface | Mode |
 |----------------|------|
-| Surface 23 tools + 7 prompts | exact name set |
+| TypeScript core surface 27 tools + 7 prompts | exact name set (original D14 23 plus four core additions) |
 | `generate_json2_payload` | deep JSON |
 | `upgrade_risk_report` | deep JSON |
 | `fit_gap_report` | deep JSON |
@@ -37,5 +37,9 @@ Live Odoo tools (search/read/profile/schema/write execute) are covered by `npm r
 - `scripts/parity-harness.mjs` — orchestrator + normalize/diff  
 
 ## Latest
+
+**2026-10-01:** `npm run parity:ts` passed 16 pure cases and the current
+27-tool/7-prompt surface. The Python comparison was not rerun for this candidate;
+the native16–20 matrix supplies separate live evidence.
 
 **2026-07-18:** 16/16 pure cases **PASS** vs mcp-odoo on this machine.

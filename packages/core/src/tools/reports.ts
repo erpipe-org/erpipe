@@ -5,9 +5,10 @@
  * Ports of mcp-odoo diagnostics.py / agent_tools.business_pack_report (pure + optional live).
  */
 
-import { JSON2_POSITIONAL_ARG_MAP } from "../transport/json2-map.js";
+import { json2PositionalArgNames } from "../transport/json2-map.js";
 import type { OdooTransport } from "../transport/types.js";
 import { type ModelAllowlist, modelOpDenied } from "../model-allowlist.js";
+import type { FieldPolicy } from "../field-policy.js";
 import { BUSINESS_PACKS } from "./business-packs.js";
 import { ABS_MAX_LIMIT, clampLimit, fail, type ToolResult, validateModelName } from "./helpers.js";
 import { classifyMethodSafety } from "./method-safety.js";
@@ -26,13 +27,14 @@ function buildJson2Body(
   method: string,
   args: unknown[] | null | undefined,
   kwargs: Record<string, unknown> | null | undefined,
+  major = 19,
 ): { body: Record<string, unknown>; warnings: { code: string; message: string }[] } {
   const positional = [...(args ?? [])];
   const body: Record<string, unknown> = { ...(kwargs ?? {}) };
   const warnings: { code: string; message: string }[] = [];
   if (!positional.length) return { body, warnings };
 
-  const argNames = JSON2_POSITIONAL_ARG_MAP[method];
+  const argNames = json2PositionalArgNames(method, major);
   if (!argNames) {
     warnings.push({
       code: "json2_positional_unsupported",
@@ -174,11 +176,15 @@ export function generateJson2Payload(opts: {
   base_url?: string | null;
   database?: string | null;
   include_database_header?: boolean;
+  target_version?: string | null;
 }): ToolResult {
   try {
     const { model, method } = opts;
     const path = `/json/2/${model}/${method}`;
-    const { body, warnings } = buildJson2Body(model, method, opts.args, opts.kwargs);
+    const { body, warnings } = buildJson2Body(model, method, opts.args, opts.kwargs, majorVersion(opts.target_version) || 19);
+    if (method === "read_group" && majorVersion(opts.target_version) >= 20) {
+      warnings.push({ code: "read_group_output", message: "Odoo 20 read_group returns arrays: groupby columns followed by aggregate columns. Use formatted_read_group for named dictionaries." });
+    }
     const safety = classifyMethodSafety(method);
     if (safety.destructive_method) {
       warnings.push({
@@ -652,10 +658,15 @@ export async function renderReport(
     report_id?: number | null;
     max_bytes?: number;
     modelAllowlist?: ModelAllowlist;
+    fieldPolicy?: FieldPolicy;
+    instance?: string;
   },
 ): Promise<ToolResult> {
   try {
     validateModelName(opts.model);
+    if (opts.fieldPolicy?.restrictsReads(opts.instance ?? "default")) {
+      return { success: false, tool: "render_report", code: "FIELD_POLICY_DENIED", error: "PDF reports are opaque read output and are disabled while this instance has field restrictions." };
+    }
     const denied = modelOpDenied(opts.modelAllowlist, opts.model, "read");
     if (denied) return { ...denied, tool: "render_report" };
     if (!Number.isInteger(opts.record_id) || opts.record_id < 1) {
@@ -721,8 +732,12 @@ export async function renderReport(
       }
     }
 
-    const reportRef = reportName ?? reportId;
-    if (reportRef == null) {
+    if (!reportName && reportId != null) {
+      const rows = await transport.executeKw("ir.actions.report", "read", [[reportId]], { fields: ["report_name"] });
+      const row = Array.isArray(rows) ? rows[0] as { report_name?: unknown } | undefined : undefined;
+      reportName = typeof row?.report_name === "string" ? row.report_name : null;
+    }
+    if (!reportName) {
       return {
         success: false,
         tool: "render_report",
@@ -730,25 +745,14 @@ export async function renderReport(
       };
     }
 
-    // Odoo 16+: ir.actions.report._render_qweb_pdf(report_ref, res_ids)
-    let raw: unknown;
-    try {
-      raw = await transport.executeKw(
-        "ir.actions.report",
-        "_render_qweb_pdf",
-        [reportRef, [opts.record_id]],
-        {},
-      );
-    } catch (e1) {
-      // Fallback: some builds expose render as public method on the report record
-      if (reportId == null) throw e1;
-      raw = await transport.executeKw(
-        "ir.actions.report",
-        "render",
-        [[reportId], [opts.record_id]],
-        {},
-      );
-    }
+    // The optional Bridge validates current-user access and renders internally;
+    // private ORM renderers cannot be called over either Odoo RPC transport.
+    const raw = await transport.executeKw("erpipe.mcp", "render_report", [], {
+      model: opts.model,
+      record_id: opts.record_id,
+      report_name: reportName,
+      max_bytes: maxBytes,
+    });
 
     // Possible shapes: [pdf_bytes|base64, 'pdf'] | { data: base64 } | base64 string
     let b64: string | null = null;
@@ -777,7 +781,7 @@ export async function renderReport(
       };
     }
 
-    const approxDecoded = Math.floor((b64.length * 3) / 4);
+    const approxDecoded = Math.floor((b64.length * 3) / 4) - (b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0);
     if (approxDecoded > maxBytes) {
       return {
         success: false,

@@ -72,15 +72,19 @@ Every Odoo-bound hosted tool requires an explicit `instance` key (`list_instance
 
 Writes require host policy. Prefer **preview → validate → execute**. On hosted product: connection `writes_enabled` defaults OFF; owner HITL / `write_mode` and journal gates still apply. When `execute_approved_write` returns `HITL_APPROVAL_REQUIRED`, that is a **short wait** (not failure, not a chat end): keep the approval object, tell the owner to Approve (typically ~30 seconds via dashboard / push / email), **sleep 5–10s then poll** `get_write_approval_status` (or retry execute with the same approval). After ~30–45s if still pending, tell the user it remains in Approvals.
 
+Hosted policy refuses `unlink` before owner approval (`UNLINK_DENIED`). Core and
+the self-host example can execute a validated deletion when their write policy
+permits it; enabling hosted Writes does not enable deletion.
+
 ### Phase 4 — reports (5)
 
 | Tool | Purpose |
 |------|---------|
-| `generate_json2_payload` | Build JSON-2 style payloads |
+| `generate_json2_payload` | Build JSON-2 style payloads; set `target_version: "20.0"` for the Odoo 20 `read_group` signature |
 | `upgrade_risk_report` | Upgrade risk analysis report |
 | `fit_gap_report` | Fit/gap workshop report |
 | `business_pack_report` | Business pack summary report |
-| `render_report` | Render a report payload (e.g. base64) |
+| `render_report` | Download a bounded PDF through the optional matching ERPipe Bridge; document permissions remain in force |
 
 ## Tools — hosted additions (18) and shared ping
 
@@ -165,7 +169,7 @@ Ingress: `POST /hooks/{slug}` with the connection webhook secret.
 | `po_to_receipt` | PO / receipt / bill three-way match |
 | `customer_onboarding` | Dedup + gated customer create |
 
-## Resources (4)
+## Resources (5)
 
 | Name | URI | Purpose |
 |------|-----|---------|
@@ -187,3 +191,39 @@ URL policy rejects unsafe origins (SSRF guard) before calling Odoo. Hosted produ
 Both transports accept `cfAccess: { clientId, clientSecret }`. They construct only `CF-Access-Client-Id` and `CF-Access-Client-Secret`, including on authentication and version requests, and never follow redirects. The Odoo credential remains separate. Self-host uses `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET` together. Configure the token in a **Service Auth** policy for the Odoo hostname; older hexadecimal and newer `cfast_` secrets are both supported.
 
 JSON-2 version discovery uses the public `/web/webclient/version_info` JSON-RPC route and validates `result.server_version`. A blocked or invalid probe does not fabricate a version.
+
+## Odoo 20 Community candidate
+
+The October 1, 2026 candidate was tested on pinned Community 20.0 source using
+Python 3.12 and PostgreSQL 17. It is a local qualification, not a production
+deployment or a guarantee for Enterprise, Odoo.sh, Odoo Online or custom addons.
+
+- JSON-2 uses a dedicated API key with RPC scope. Record methods take
+  `args: []` and `kwargs: { ids: [1, 2], ...namedParameters }`; model methods take
+  named parameters without `ids`. XML-RPC record methods retain `args: [[1, 2]]`.
+- `diagnose_access` reads `ir.access` on 20 and the legacy access/rule models on
+  older releases. Restricted users may query their records without permission to
+  list security metadata; `access_metadata.available` reports that boundary.
+- `search_holidays` uses inclusive requested dates on 20, including day, half-day
+  and hourly leave. Dates are not shifted by the reader's timezone.
+- `read_attachment` keeps its base64 `datas` output while reading Odoo 20's
+  `raw` binary value. Binary resources also retain their bounded output.
+  Attachment field policies treat `datas` and `raw` as the same protected
+  content: denying either blocks both. Restrictive allow rules must explicitly
+  permit both names; allowing only one refuses content. This also protects raw
+  reads and writes, and metadata-only reads retain their separate field rules.
+- `render_report` requires the 20.0 Bridge and ordinary model, record, company
+  and report-group permissions. Rendering runs as the RPC user in a fresh
+  read-only transaction, bypasses stored print attachments and rolls back.
+  Reports that write while printing are refused; field-restricted connections
+  cannot render opaque PDFs through either the report tool or a raw method.
+  This guard covers the audited native reports, not arbitrary custom Python
+  that opens another cursor or causes external effects.
+- Legacy XML-RPC `action_archive`, `action_unarchive` and `toggle_active` are
+  refused before sending because their native `None` response can fail after
+  changing the record. Use a gated `active` write instead. A previous ambiguous
+  call must be reconciled before any new write.
+
+The 16–19 regression matrix covers native reads, schema, aggregation, resources,
+attachments, HR and gated writes/business methods. Companion-backed PDF is
+qualified on the 20.0 series; older Bridge series need their own PDF port.

@@ -463,6 +463,8 @@ export async function executeMethod(
     allowUnknownMethods?: boolean;
     allowedMethods?: string[]; // "model.method" entries
     modelAllowlist?: ModelAllowlist;
+    fieldPolicy?: FieldPolicy;
+    instance?: string;
   },
 ): Promise<ToolResult> {
   try {
@@ -470,6 +472,9 @@ export async function executeMethod(
     const denied = modelOpDenied(opts.modelAllowlist, opts.model, "method");
     if (denied) return { ...denied, tool: "execute_method" };
     const method = opts.method;
+    if (opts.model === "erpipe.mcp" && method === "render_report" && opts.fieldPolicy?.restrictsReads(opts.instance ?? "default")) {
+      return { success: false, tool: "execute_method", code: "FIELD_POLICY_DENIED", error: "PDF reports are disabled while this instance has field restrictions." };
+    }
     const ormRead = new Set(["search", "search_read", "search_count", "read", "name_search", "fields_get"]);
     if (ormRead.has(method)) {
       const next_tool =

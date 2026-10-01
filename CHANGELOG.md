@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Odoo 20 Community candidate
+
+- Prepare Odoo 20 Community support for reads, HR dates, attachments, grouped totals and approved changes. Local tests also cover owner approval and the optional 20.0 Bridge; production rollout remains separate.
+- Download quotation PDFs through the matching Bridge with document/company permissions and size limits. Printing that changes data, or a connection with field restrictions, is refused.
+- Keep numeric-looking contact text and XML characters intact on older Odoo versions, and read record resources without fetching inaccessible extra fields.
+- Refuse legacy archive calls before they reach Odoo; use an approved `active` change to avoid an uncertain result after a successful archive.
+- Candidate packages: core `0.1.4`, XML-RPC `0.1.3`. The shared tool manifest now includes `get_current_context`.
+- File restrictions apply to both old and new attachment names. Self-host PDF downloads and raw report calls respect field restrictions, and malformed self-host policy JSON refuses field output until corrected.
+
 ### Added
 
 - Optional Cloudflare Access service-token authentication for JSON-2 and XML-RPC, including version and authentication requests. Core `0.1.3` and XML-RPC `0.1.2` accept the typed `cfAccess` pair; self-host uses `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET` together.

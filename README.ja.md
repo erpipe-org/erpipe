@@ -33,7 +33,7 @@
 - **実行 (Execute)**: 管理者または担当者がダッシュボードで明示的に承認（Approve）して初めて Odoo に適用されます。
 
 ### 2. マルチ環境 & 安全なトランスポート
-- **Odoo 16 〜 18 (XML-RPC)** および **Odoo 19+ (JSON-2 API)** にネイティブ対応。
+- **Odoo 16 〜 18 (XML-RPC)** と **Odoo 19 (JSON-2 API)** を検証済み。Odoo 20 Community はローカル検証済みのリリース候補で、本番公開は未実施です。[対応範囲](docs/tools.md#odoo-20-community-candidate)をご確認ください。
 - Cloudflare Workers 上でステートレスに高速動作。
 - 1つのエンドポイントで複数の Odoo インスタンスを安全にルーティング。
 

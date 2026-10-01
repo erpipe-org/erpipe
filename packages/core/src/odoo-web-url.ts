@@ -27,12 +27,13 @@ export function joinOdooWebRecordUrl(
 
 export async function fetchWebBaseUrl(transport: OdooTransport): Promise<string | null> {
   try {
+    const method = (await transport.serverVersion()).major >= 20 ? "get_str" : "get_param";
     const raw =
       transport.kind === "json2"
-        ? await transport.executeKw("ir.config_parameter", "get_param", [], {
-            name: "web.base.url",
+        ? await transport.executeKw("ir.config_parameter", method, [], {
+            key: "web.base.url",
           })
-        : await transport.executeKw("ir.config_parameter", "get_param", ["web.base.url"]);
+        : await transport.executeKw("ir.config_parameter", method, ["web.base.url"]);
     return typeof raw === "string" && raw.trim() ? raw.trim() : null;
   } catch {
     return null;

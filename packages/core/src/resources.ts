@@ -1,7 +1,9 @@
 import { assertDomainList } from "./domain.js";
+import { binaryBase64 } from "./binary.js";
 import { FieldPolicy } from "./field-policy.js";
 import { type ModelAllowlist, modelOpDenied } from "./model-allowlist.js";
 import { fieldsGet, validateModelName } from "./tools/helpers.js";
+import { selectSmartFields } from "./smart-fields.js";
 import type { OdooTransport } from "./transport/types.js";
 
 export const CLOUD_V1_RESOURCES = [
@@ -140,8 +142,13 @@ async function readBinaryField(
     maxBytes: number;
   },
 ): Promise<Record<string, unknown>> {
+  const [, redacted] = opts.fieldPolicy.filterFields(opts.instance, opts.model, [opts.field]);
+  if (redacted.length) {
+    return { error: `field policy denies read of ${opts.field}` };
+  }
   const meta = await fieldsGet(transport, opts.model);
-  const fieldMeta = meta[opts.field];
+  const field = opts.model === "ir.attachment" && opts.field === "datas" && (await transport.serverVersion()).major >= 20 ? "raw" : opts.field;
+  const fieldMeta = meta[field];
   const fieldType =
     fieldMeta && typeof fieldMeta === "object"
       ? String((fieldMeta as { type?: unknown }).type ?? "")
@@ -149,18 +156,15 @@ async function readBinaryField(
   if (fieldType !== "binary") {
     return { error: `field ${opts.field} is not binary` };
   }
-  const [, redacted] = opts.fieldPolicy.filterFields(opts.instance, opts.model, [opts.field]);
-  if (redacted.includes(opts.field)) {
-    return { error: `field policy denies read of ${opts.field}` };
-  }
   const rows = asRecords(
-    await transport.executeKw(opts.model, "read", [[opts.recordId], [opts.field]], {}),
+    await transport.executeKw(opts.model, "read", [[opts.recordId], [field]], {}),
   );
   if (!rows.length) {
     return { error: `Record not found: ${opts.model} ID ${opts.recordId}` };
   }
-  const raw = rows[0]![opts.field];
-  if (raw == null || raw === false) {
+  const value = rows[0]![field];
+  const raw = binaryBase64(value);
+  if (value == null || value === false) {
     return {
       model: opts.model,
       id: opts.recordId,
@@ -193,6 +197,11 @@ async function readBinaryField(
     estimated_bytes: estimated,
     datas_included: true,
   };
+}
+
+async function resourceFields(transport: OdooTransport, model: string, policy: FieldPolicy, instance: string): Promise<string[]> {
+  const fields = selectSmartFields(await fieldsGet(transport, model));
+  return policy.filterFields(instance, model, fields)[0];
 }
 
 /** Read a D14 odoo:// resource (plus optional binary field segment). */
@@ -248,7 +257,8 @@ export async function readCloudV1Resource(uri: URL, context: OdooResourceContext
       if (!Number.isInteger(recordId) || recordId < 1) {
         throw new Error("record_id must be greater than 0");
       }
-      const rows = asRecords(await transport.executeKw(model, "read", [[recordId]], {}));
+      const fields = await resourceFields(transport, model, fieldPolicy, instance);
+      const rows = asRecords(await transport.executeKw(model, "read", [[recordId]], { fields }));
       if (!rows.length) {
         return JSON.stringify({ error: `Record not found: ${model} ID ${parts[1]}` }, null, 2);
       }
@@ -261,7 +271,7 @@ export async function readCloudV1Resource(uri: URL, context: OdooResourceContext
       const domain = JSON.parse(parts.slice(1).join("/")) as unknown;
       assertDomainList(domain);
       const rows = asRecords(
-        await transport.executeKw(model, "search_read", [domain], { limit: 10 }),
+        await transport.executeKw(model, "search_read", [domain], { limit: 10, fields: await resourceFields(transport, model, fieldPolicy, instance) }),
       );
       const [records, redacted] = fieldPolicy.redactRecords(instance, model, rows);
       return JSON.stringify(

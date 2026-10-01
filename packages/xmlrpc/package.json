@@ -1,9 +1,9 @@
 {
   "name": "@erpipe/odoo-xmlrpc",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Fetch-based XML-RPC client for Odoo (Workers-compatible)",
   "license": "MIT",
-  "author": "Lê Anh Tuấn <justin.le.1105@gmail.com>",
+  "author": "L\u00ea Anh Tu\u1ea5n <justin.le.1105@gmail.com>",
   "homepage": "https://github.com/erpipe-org/erpipe/tree/main/packages/xmlrpc#readme",
   "repository": {
     "type": "git",

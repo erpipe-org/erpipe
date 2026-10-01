@@ -2,6 +2,15 @@ import { describe, expect, it } from "vitest";
 import { parseMethodResponse } from "./parse";
 
 describe("parseMethodResponse", () => {
+  it("preserves string text and decodes XML characters exactly once", () => {
+    const response = (value: string) => `<methodResponse><params><param><value><string>${value}</string></value></param></params></methodResponse>`;
+    expect(parseMethodResponse(response(" 0900000016 "))).toBe(" 0900000016 ");
+    expect(parseMethodResponse(response("&lt;p&gt;Native gated update&lt;/p&gt; &amp; &#39; &#x1F600;"))).toBe("<p>Native gated update</p> & ' 😀");
+    expect(parseMethodResponse(response("&amp;lt;p&amp;gt;"))).toBe("&lt;p&gt;");
+  });
+  it("rejects entity definitions instead of expanding untrusted XML", () => {
+    expect(() => parseMethodResponse('<!DOCTYPE methodResponse [<!ENTITY x "secret">]><methodResponse/>')).toThrow(/DTD|entity/i);
+  });
   it("parses int", () => {
     const xml = `<?xml version="1.0"?><methodResponse><params><param><value><int>2</int></value></param></params></methodResponse>`;
     expect(parseMethodResponse(xml)).toBe(2);

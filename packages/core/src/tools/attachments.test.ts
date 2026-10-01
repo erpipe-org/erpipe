@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { FieldPolicy } from "../field-policy.js";
 import { JSON2_DEFAULT_MAX_RESPONSE_BYTES } from "../transport/json2.js";
 import type { OdooTransport } from "../transport/types.js";
 import {
@@ -44,6 +45,33 @@ function mockTransport(
 }
 
 describe("readAttachment", () => {
+  it.each([
+    { mode: "deny", fields: ["datas"] }, { mode: "deny", fields: ["raw"] },
+    { mode: "allow", fields: ["datas"] }, { mode: "allow", fields: ["raw"] },
+  ] as const)("refuses content aliases before fetching bytes: $mode $fields", async rule => {
+    const t = mockTransport([{ id: 1, raw: { content: "aGVsbG8=" } }]);
+    t.serverVersion = async () => ({ major: 20, minor: 0, raw: "20.0" });
+    const fieldPolicy = FieldPolicy.fromDoc({ field_acl: { local: { "ir.attachment": { ...rule, fields: [...rule.fields] } } } });
+    expect(await readAttachment(t, { attachment_id: 1, instance: "local", fieldPolicy })).toMatchObject({ success: false, code: "FIELD_POLICY_DENIED", datas_included: false });
+    expect(t.calls).toEqual([]);
+  });
+  it("permits both aliases under a restrictive allow rule without exposing metadata", async () => {
+    const t = mockTransport([{ id: 1, name: "hidden-name", raw: { content: "aGVsbG8=" } }]);
+    t.serverVersion = async () => ({ major: 20, minor: 0, raw: "20.0" });
+    const fieldPolicy = FieldPolicy.fromDoc({ field_acl: { default: { "ir.attachment": { mode: "allow", fields: ["datas", "raw"] } } } });
+    const r = await readAttachment(t, { attachment_id: 1, fieldPolicy });
+    expect(r.success).toBe(true);
+    expect(r.result).toMatchObject({ id: 1, datas: "aGVsbG8=" });
+    expect(r.result).not.toHaveProperty("name");
+  });
+  it("reads Odoo 20 raw BinaryValue content and keeps the base64 contract", async () => {
+    const t = mockTransport([{ id: 1, name: "native20.txt", file_size: 5, type: "binary", raw: { content: "aGVsbG8=", filename: "native20.txt", size: 5 } }]);
+    t.serverVersion = async () => ({ major: 20, minor: 0, raw: "20.0" });
+    const result = await readAttachment(t, { attachment_id: 1, max_bytes: 5 });
+    expect(result.success).toBe(true);
+    expect(result.datas_included).toBe(true);
+    expect((result.result as { datas: string }).datas).toBe("aGVsbG8=");
+  });
   it("lists metadata without datas", async () => {
     const t = mockTransport([
       {

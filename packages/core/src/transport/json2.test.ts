@@ -3,6 +3,10 @@ import { OdooError } from "../errors";
 import { buildJson2Payload, json2HttpFailure, summarizeJson2RedirectLocation } from "./json2";
 
 describe("buildJson2Payload", () => {
+  it("maps the public read_group signature for the target version", () => {
+    expect(buildJson2Payload("read_group", [[], ["company_id"], ["__count"]], {}, 20)).toEqual({ domain: [], groupby: ["company_id"], aggregates: ["__count"] });
+    expect(buildJson2Payload("read_group", [[], ["id:count"], ["company_id"]], {}, 19)).toEqual({ domain: [], fields: ["id:count"], groupby: ["company_id"] });
+  });
   it("maps search_read positionals", () => {
     const p = buildJson2Payload("search_read", [[["name", "=", "x"]], ["name"], 0, 10], {});
     expect(p).toEqual({

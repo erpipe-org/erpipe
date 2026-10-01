@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { OdooTransport } from "../transport/types.js";
 import {
   aggregateRecords,
+  diagnoseAccess,
   diagnoseOdooCall,
   getCurrentContext,
   getOdooProfile,
@@ -271,6 +272,12 @@ describe("aggregateRecords", () => {
 });
 
 describe("searchEmployee / searchHolidays", () => {
+  it("uses inclusive requested dates on the Odoo 20 calendar", async () => {
+    const t = mockTransport(20);
+    await searchHolidays(t, { start_date: "2026-10-01", end_date: "2026-10-02", employee_id: 5 });
+    expect(t.calls.at(-1)).toMatchObject({ model: "hr.leave.report.calendar", method: "search_read", args: [["&", ["request_date_from", "<=", "2026-10-02"], ["request_date_to", ">=", "2026-10-01"], ["employee_id", "=", 5]]] });
+  });
+
   it("searchEmployee maps name_search tuples", async () => {
     const t = mockTransport();
     const res = await searchEmployee(t, { name: "Ali" });
@@ -292,6 +299,21 @@ describe("searchEmployee / searchHolidays", () => {
       employee_id: 5,
     });
     expect(ok.success).toBe(true);
+  });
+});
+
+describe("diagnoseAccess Odoo 20", () => {
+  it("reads unified access metadata and reports inaccessible metadata honestly", async () => {
+    const t = mockTransport(20, {
+      "ir.access.search_read": () => [{ name: "Contacts read", operation: "r", domain: "[]" }],
+    });
+    const result = await diagnoseAccess(t, { model: "res.partner" });
+    expect(result.access_lines).toEqual([{ name: "Contacts read", operation: "r", domain: "[]" }]);
+    expect(result.access_metadata).toEqual({ model: "ir.access", available: true });
+    const restricted = mockTransport(20, { "ir.access.search_read": () => { throw new Error("Access denied"); } });
+    const partial = await diagnoseAccess(restricted, { model: "res.partner" });
+    expect(partial.success).toBe(true);
+    expect(partial.access_metadata).toEqual({ model: "ir.access", available: false });
   });
 });
 

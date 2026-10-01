@@ -51,6 +51,13 @@ const policy = FieldPolicy.fromDoc({
 });
 
 describe("D14 odoo:// resources", () => {
+  it("chooses policy-permitted fields before fetching a record", async () => {
+    let requested: unknown;
+    const t = transport(), original = t.executeKw;
+    t.executeKw = async (model, method, args, kwargs) => { if (model === "res.partner" && method === "read") requested = kwargs?.fields; return original(model, method, args, kwargs); };
+    await readCloudV1Resource(new URL("odoo://record/res.partner/7"), { transport: t, fieldPolicy: policy });
+    expect(requested).toEqual(["id", "name"]);
+  });
   it("returns the Python-compatible model catalog shape", async () => {
     const text = await readCloudV1Resource(new URL("odoo://models"), {
       transport: transport(),
@@ -98,6 +105,28 @@ describe("D14 odoo:// resources", () => {
 });
 
 describe("binary record field resource", () => {
+  it("accepts Odoo 20 BinaryValue and enforces alias field policies", async () => {
+    const calls: unknown[] = [];
+    const t: OdooTransport = {
+      kind: "json2", serverVersion: async () => ({ major: 20, minor: 0, raw: "20.0" }),
+      async executeKw(_model, method, args) {
+        calls.push({ method, args });
+        if (method === "fields_get") return { raw: { type: "binary" } };
+        return [{ id: 1, raw: { content: "aGVsbG8=", filename: "native20.txt", size: 5 } }];
+      },
+    };
+    const uri = new URL("odoo://record/ir.attachment/1/datas");
+    expect(JSON.parse(await readCloudV1Resource(uri, { transport: t }))).toMatchObject({ datas: "aGVsbG8=", estimated_bytes: 5, field: "datas" });
+    calls.length = 0;
+    for (const rule of [{ mode: "deny", fields: ["raw"] }, { mode: "deny", fields: ["datas"] }, { mode: "allow", fields: ["datas"] }, { mode: "allow", fields: ["raw"] }] as const) {
+      const policy = FieldPolicy.fromDoc({ field_acl: { default: { "ir.attachment": { ...rule, fields: [...rule.fields] } } } });
+      for (const alias of ["raw", "datas"]) {
+        calls.length = 0;
+        expect(JSON.parse(await readCloudV1Resource(new URL(`odoo://record/ir.attachment/1/${alias}`), { transport: t, fieldPolicy: policy })).error).toMatch(/field policy denies/);
+        expect(calls).toHaveLength(0); // Refuse both aliases before Odoo.
+      }
+    }
+  });
   it("parses and rejects invalid URIs", () => {
     expect(parseRecordFieldPath(["res.partner", "7", "image_1920"])).toEqual({
       model: "res.partner",

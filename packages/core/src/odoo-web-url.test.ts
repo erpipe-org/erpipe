@@ -61,7 +61,7 @@ describe("fetchWebBaseUrl", () => {
       model: "ir.config_parameter",
       method: "get_param",
       args: [],
-      kwargs: { name: "web.base.url" },
+      kwargs: { key: "web.base.url" },
     });
 
     const xmlrpc: OdooTransport = {
@@ -75,6 +75,20 @@ describe("fetchWebBaseUrl", () => {
       },
     };
     await expect(fetchWebBaseUrl(xmlrpc)).resolves.toBe("https://xml.example.com");
+  });
+
+  it("uses typed get_str on Odoo 20", async () => {
+    const calls: unknown[] = [];
+    const t: OdooTransport = {
+      kind: "json2",
+      serverVersion: async () => ({ major: 20, minor: 0, raw: "20.0" }),
+      async executeKw(model, method, args, kwargs) {
+        calls.push({ model, method, args, kwargs });
+        return "https://odoo20.example.com";
+      },
+    };
+    await expect(fetchWebBaseUrl(t)).resolves.toBe("https://odoo20.example.com");
+    expect(calls).toEqual([{ model: "ir.config_parameter", method: "get_str", args: [], kwargs: { key: "web.base.url" } }]);
   });
 
   it("returns null when get_param fails", async () => {

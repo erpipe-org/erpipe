@@ -72,6 +72,11 @@ export class FieldPolicy {
         allow = next;
       }
     }
+    // Attachment content has two RPC names; a rename must not bypass either rule.
+    if (model === "ir.attachment") {
+      if (deny.has("raw") || deny.has("datas")) { deny.add("raw"); deny.add("datas"); }
+      if (allow && (!allow.has("raw") || !allow.has("datas"))) { allow.delete("raw"); allow.delete("datas"); }
+    }
     return { allow, deny };
   }
 

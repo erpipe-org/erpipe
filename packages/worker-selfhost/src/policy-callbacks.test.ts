@@ -1,0 +1,175 @@
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import { SelfhostMcp, type Env } from "./index";
+
+// Replace only Cloudflare host bases. The real SelfhostMcp, McpServer, core and JSON2 transport run.
+vi.mock("agents/mcp", () => ({
+  McpAgent: class {
+    constructor(_ctx: unknown, public env: unknown) {}
+  },
+}));
+// OAuthProvider is real too; its external ESM import needs the Node-only host base.
+const hostHook = await vi.hoisted(async () => {
+  const { registerHooks } = await import("node:module");
+  return registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (specifier === "cloudflare:workers") {
+        return { url: "data:text/javascript,export class WorkerEntrypoint {}", shortCircuit: true };
+      }
+      return nextResolve(specifier, context);
+    },
+  });
+});
+afterAll(() => hostHook.deregister());
+
+type Rule = { mode: "deny" | "allow"; fields: string[] };
+const origin = "https://odoo.example.test";
+const binary = "aGVsbG8=";
+const pdf = btoa("%PDF-1.4\nfixture\n");
+const closers: Array<{ close(): Promise<void> }> = [];
+
+afterEach(async () => {
+  await Promise.all(closers.splice(0).map(item => item.close()));
+  vi.unstubAllGlobals();
+});
+
+async function callbacks(
+  rules: Record<string, Rule> = {},
+  policyJson = JSON.stringify({ field_acl: { default: rules } }),
+) {
+  const requests: { path: string; body: Record<string, unknown> }[] = [];
+  const fetchSpy = vi.fn(async (url: string, init: RequestInit) => {
+    const parsed = new URL(url);
+    expect(parsed.origin).toBe(origin);
+    const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+    requests.push({ path: parsed.pathname, body });
+    if (parsed.pathname === "/web/webclient/version_info") {
+      return Response.json({ jsonrpc: "2.0", id: 1, result: { server_version: "20.0" } });
+    }
+    if (parsed.pathname === "/json/2/ir.attachment/read") {
+      const record: Record<string, unknown> = {
+        id: 7, name: "fixture.txt", mimetype: "text/plain", file_size: 5, type: "binary",
+        raw: { content: binary, filename: "fixture.txt", size: 5 }, datas: binary,
+      };
+      return Response.json([Object.fromEntries((body.fields as string[]).map(name => [name, record[name] ?? null]))]);
+    }
+    if (parsed.pathname === "/json/2/ir.actions.report/search_read") {
+      return Response.json([{ id: 9, name: "Quotation", report_name: "sale.report_saleorder", report_type: "qweb-pdf" }]);
+    }
+    if (parsed.pathname === "/json/2/erpipe.mcp/render_report") {
+      return Response.json({ data: pdf, mimetype: "application/pdf" });
+    }
+    throw new Error(`Unexpected fixture HTTP path: ${parsed.pathname}`);
+  });
+  vi.stubGlobal("fetch", fetchSpy);
+  const env = {
+    CONNECTION_SLUG: "pinned20",
+    ODOO_URL: origin,
+    ODOO_DB: "fixture20",
+    ODOO_API_KEY: "test-only-key",
+    ODOO_TRANSPORT: "json2",
+    ODOO_MCP_ENABLE_WRITES: "1",
+    ODOO_MCP_ALLOW_UNKNOWN_METHODS: "1",
+    ODOO_MCP_FIELD_POLICY_JSON: policyJson,
+  } as Env;
+  const agent = new SelfhostMcp({} as DurableObjectState, env);
+  closers.push(agent.server);
+  await agent.init();
+  const client = new Client({ name: "selfhost-policy-callback-test", version: "1.0" });
+  closers.push(client);
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  await Promise.all([agent.server.connect(serverTransport), client.connect(clientTransport)]);
+  return {
+    fetchSpy,
+    requests,
+    async call(name: string, args: Record<string, unknown>) {
+      const result = await client.callTool({ name, arguments: args });
+      const first = result.content.find(item => item.type === "text");
+      expect(first?.type).toBe("text");
+      return JSON.parse((first as { text: string }).text) as Record<string, unknown>;
+    },
+  };
+}
+
+describe("registered SelfhostMcp field-policy callbacks", () => {
+  it("refuses malformed policy at the transport boundary for employee names and version/profile output", async () => {
+    const { call, fetchSpy } = await callbacks({}, "{malformed");
+    for (const [name, args] of [["search_employee", { name: "Policy Test" }], ["get_odoo_profile", {}]] as const) {
+      expect(await call(name, args)).toMatchObject({ success: false, code: "ACCESS_DENIED" });
+    }
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+  it("fails closed for malformed policy JSON on PDF, attachment and raw Bridge callbacks", async () => {
+    const { call, fetchSpy } = await callbacks({}, "{malformed");
+    for (const [name, args] of [
+      ["render_report", { model: "sale.order", record_id: 42, report_name: "sale.report_saleorder" }],
+      ["read_attachment", { attachment_id: 7, include_datas: true }],
+      ["execute_method", { model: "erpipe.mcp", method: "render_report", args: [],
+        kwargs: { model: "sale.order", record_id: 42, report_name: "sale.report_saleorder" } }],
+    ] as const) {
+      expect(await call(name, args)).toMatchObject({ success: false, code: "FIELD_POLICY_DENIED" });
+    }
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["sale.order", "amount_total"],
+    ["res.partner", "phone"],
+  ])("denies opaque PDF with a default %s rule before calling the Bridge", async (model, field) => {
+    const { call, fetchSpy } = await callbacks({ [model!]: { mode: "deny", fields: [field!] } });
+    expect(await call("render_report", { model: "sale.order", record_id: 42, report_name: "sale.report_saleorder" }))
+      .toMatchObject({ success: false, code: "FIELD_POLICY_DENIED" });
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("denies raw Bridge PDF through execute_method even with writes and unknown methods enabled", async () => {
+    const { call, fetchSpy } = await callbacks({ "res.partner": { mode: "deny", fields: ["phone"] } });
+    expect(await call("execute_method", {
+      model: "erpipe.mcp", method: "render_report", args: [],
+      kwargs: { model: "sale.order", record_id: 42, report_name: "sale.report_saleorder" },
+    })).toMatchObject({ success: false, code: "FIELD_POLICY_DENIED" });
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { mode: "deny", fields: ["datas"] },
+    { mode: "deny", fields: ["raw"] },
+    { mode: "allow", fields: ["id", "name", "datas"] },
+    { mode: "allow", fields: ["id", "name", "raw"] },
+    { mode: "allow", fields: ["id", "name"] },
+  ] satisfies Rule[])("denies attachment content before binary fetch for $mode $fields", async (rule) => {
+    const { call, fetchSpy } = await callbacks({ "ir.attachment": rule });
+    expect(await call("read_attachment", { attachment_id: 7, include_datas: true }))
+      .toMatchObject({ success: false, code: "FIELD_POLICY_DENIED", datas_included: false });
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("reads Odoo20 raw content when the default allow rule includes both aliases", async () => {
+    const { call, requests } = await callbacks({
+      "ir.attachment": { mode: "allow", fields: ["name", "file_size", "type", "datas", "raw"] },
+    });
+    expect(await call("read_attachment", { attachment_id: 7, include_datas: true }))
+      .toMatchObject({ success: true, datas_included: true, result: { id: 7, datas: binary } });
+    const binaryReads = requests.filter(row => row.path === "/json/2/ir.attachment/read" && (row.body.fields as string[]).includes("raw"));
+    expect(binaryReads).toHaveLength(1);
+    expect(binaryReads[0]?.body.ids).toEqual([7]);
+  });
+
+  it("retains metadata-only reads when binary aliases are denied", async () => {
+    const { call, requests } = await callbacks({ "ir.attachment": { mode: "deny", fields: ["datas"] } });
+    expect(await call("read_attachment", { attachment_id: 7, include_datas: false }))
+      .toMatchObject({ success: true, datas_included: false, result: { id: 7, datas: null } });
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.body.fields).not.toEqual(expect.arrayContaining(["raw"]));
+    expect(requests[0]?.body.fields).not.toEqual(expect.arrayContaining(["datas"]));
+  });
+
+  it("retains unrestricted PDF callbacks with real JSON2 named Bridge arguments", async () => {
+    const { call, requests } = await callbacks();
+    expect(await call("render_report", { model: "sale.order", record_id: 42, report_name: "sale.report_saleorder" }))
+      .toMatchObject({ success: true, datas_included: true, result: { datas: pdf } });
+    expect(requests.find(row => row.path === "/json/2/erpipe.mcp/render_report")?.body)
+      .toEqual({ model: "sale.order", record_id: 42, report_name: "sale.report_saleorder", max_bytes: 2097152 });
+  });
+});

@@ -138,6 +138,17 @@ describe("write gate", () => {
     expect(transport.calls).toHaveLength(0);
   });
 
+  it("does not expose opaque Bridge PDF through a raw method when fields are restricted", async () => {
+    const transport = mockTransport();
+    const result = await executeMethod(transport, {
+      model: "erpipe.mcp", method: "render_report", writesEnabled: true,
+      allowUnknownMethods: true, instance: "default",
+      fieldPolicy: FieldPolicy.fromDoc({ field_acl: { default: { "res.partner": { mode: "deny", fields: ["phone"] } } } }),
+    });
+    expect(result).toMatchObject({ success: false, code: "FIELD_POLICY_DENIED" });
+    expect(transport.calls).toHaveLength(0);
+  });
+
   it("denies allowlisted side effects when writes are disabled in broad mode", async () => {
     const transport = mockTransport();
     const result = await executeMethod(transport, {

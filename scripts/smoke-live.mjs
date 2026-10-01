@@ -52,7 +52,8 @@ if (transportName === "json2") {
 }
 
 const steps = [];
-function ok(name, detail) {
+function ok(name, detail, passed = true) {
+  if (!passed) return fail(name, detail);
   steps.push({ name, pass: true, detail });
   console.log(`PASS  ${name}${detail ? ` — ${detail}` : ""}`);
 }
@@ -86,7 +87,7 @@ try {
     promptCount: core.CLOUD_V1_PROMPT_COUNT,
     transport: transportName,
   });
-  ok("health_check", h.success ? `tools=${h.server?.tools} prompts=${h.server?.prompts}` : h.error);
+  ok("health_check", h.success ? `tools=${h.server?.tools} prompts=${h.server?.prompts}` : h.error, h.success);
 }
 
 // prompts (pure text — no Odoo)
@@ -122,7 +123,7 @@ try {
       { field: "name", operator: "ilike", value: "a" },
     ],
   });
-  ok("build_domain", d.success ? `domain len ${d.domain.length}` : d.error);
+  ok("build_domain", d.success ? `domain len ${d.domain.length}` : d.error, d.success);
 }
 
 // list_models
@@ -166,7 +167,7 @@ try {
 try {
   const search = await core.searchRecords(transport, {
     model: "res.partner",
-    domain: [["is_company", "=", true]],
+    domain: [["id", ">", 0]],
     fields: ["id", "name"],
     limit: 1,
   });
@@ -198,6 +199,7 @@ try {
     r.success
       ? `count=${r.count} fields=${(r.query_fields_used || []).join(",")}`
       : JSON.stringify(r).slice(0, 120),
+    r.success,
   );
 } catch (e) {
   fail("search_records+query", e.message);
@@ -213,6 +215,7 @@ try {
     r.success
       ? `modules=${r.profile?.installed_module_count} ver=${r.profile?.server_version?.raw}`
       : JSON.stringify(r).slice(0, 120),
+    r.success,
   );
 } catch (e) {
   fail("get_odoo_profile", e.message);
@@ -220,7 +223,7 @@ try {
 
 try {
   const r = await core.schemaCatalog(transport, { query: "res.", limit: 5 });
-  ok("schema_catalog", r.success ? `count=${r.count}` : JSON.stringify(r).slice(0, 120));
+  ok("schema_catalog", r.success ? `count=${r.count}` : JSON.stringify(r).slice(0, 120), r.success);
 } catch (e) {
   fail("schema_catalog", e.message);
 }
@@ -235,6 +238,7 @@ try {
   ok(
     "aggregate_records",
     r.success ? `method=${r.method} rows=${r.row_count}` : JSON.stringify(r).slice(0, 160),
+    r.success,
   );
 } catch (e) {
   fail("aggregate_records", e.message);
@@ -249,6 +253,7 @@ try {
     r.success
       ? `rels=${r.summary?.relationship_count} required=${r.summary?.required_count}`
       : JSON.stringify(r).slice(0, 120),
+    r.success,
   );
 } catch (e) {
   fail("inspect_model_relationships", e.message);
@@ -264,6 +269,7 @@ try {
     r.success
       ? `visible=${r.visible_count} acl_lines=${(r.access_lines || []).length}`
       : JSON.stringify(r).slice(0, 120),
+    r.success,
   );
 } catch (e) {
   fail("diagnose_access", e.message);
@@ -278,17 +284,18 @@ try {
     transport: transportName,
     target_version: "18.0",
   });
-  ok("diagnose_odoo_call", r.success ? `json2_ready=${r.classification?.json2_ready}` : "issues");
+  ok("diagnose_odoo_call", r.success ? `json2_ready=${r.classification?.json2_ready}` : "issues", r.success);
 }
 
 try {
   const r = await core.searchEmployee(transport, { name: "a", limit: 3 });
   ok(
     "search_employee",
-    r.success ? `n=${(r.result || []).length}` : `soft-fail ${String(r.error || "").slice(0, 80)}`,
+    r.success ? `n=${(r.result || []).length}` : String(r.error || "").slice(0, 80),
+    r.success,
   );
 } catch (e) {
-  ok("search_employee", `soft-fail ${e.message.slice(0, 80)}`);
+  fail("search_employee", e.message.slice(0, 80));
 }
 
 // Phase 4 — report tools (mostly pure; business_pack may hit Odoo)
@@ -305,6 +312,7 @@ try {
     r.success
       ? `path=${r.endpoint?.path} body_keys=${Object.keys(r.body || {}).join(",")}`
       : JSON.stringify(r).slice(0, 120),
+    r.success,
   );
 }
 {
@@ -319,6 +327,7 @@ try {
     r.success
       ? `risk=${r.summary?.risk} n=${(r.risks || []).length}`
       : JSON.stringify(r).slice(0, 120),
+    r.success,
   );
 }
 {
@@ -328,6 +337,7 @@ try {
   ok(
     "fit_gap_report",
     r.success ? `fit=${r.summary?.fit} gap=${r.summary?.gap}` : JSON.stringify(r).slice(0, 120),
+    r.success,
   );
 }
 try {
@@ -341,6 +351,7 @@ try {
     r.success
       ? `pack=${r.pack} present_models=${(r.available_models || []).length} missing=${(r.missing_models || []).length}`
       : JSON.stringify(r).slice(0, 160),
+    r.success,
   );
 } catch (e) {
   fail("business_pack_report", e.message);
@@ -403,6 +414,7 @@ const writesEnabled =
     phone: "0900000000", // Portable across Odoo 17–19; also satisfies Bestmix constraint.
   };
   const preview = await core.previewWrite({
+    instance: "native-smoke",
     model: "res.partner",
     operation: "create",
     values: partnerVals,
@@ -411,6 +423,7 @@ const writesEnabled =
   else fail("preview_write", JSON.stringify(preview).slice(0, 120));
 
   const validated = await core.validateWrite(transport, store, {
+    instance: "native-smoke",
     model: "res.partner",
     operation: "create",
     values: partnerVals,
@@ -432,6 +445,7 @@ const writesEnabled =
       const id = Number(created.result);
       const store2 = new core.MemoryApprovalStore();
       const v2 = await core.validateWrite(transport, store2, {
+        instance: "native-smoke",
         model: "res.partner",
         operation: "unlink",
         record_ids: [id],
