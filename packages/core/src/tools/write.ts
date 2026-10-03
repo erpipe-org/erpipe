@@ -30,7 +30,7 @@ function writeOp(operation: string): ModelOp | null {
   return null;
 }
 
-async function hashFieldsGet(fields: Record<string, unknown>): Promise<string> {
+export async function hashFieldsGet(fields: Record<string, unknown>): Promise<string> {
   const { sha256Hex } = await import("../approval/token.js");
   const { canonicalJson } = await import("../approval/canonical.js");
   return sha256Hex(canonicalJson(fields));
@@ -263,6 +263,7 @@ export async function validateWrite(
 
     const success = !issues.some((i) => i.severity === "error");
     let stored = false;
+    let validatedApproval = approval;
     if (success && fieldsMetadata) {
       const fieldsHash = await hashFieldsGet(fieldsMetadata);
       const expiresAt = Date.now() + WRITE_APPROVAL_TTL_MS;
@@ -273,6 +274,7 @@ export async function validateWrite(
         expires_at: expiresAt,
       };
       await store.issue(approval.token, full, expiresAt);
+      validatedApproval = full;
       stored = true;
     }
 
@@ -281,7 +283,7 @@ export async function validateWrite(
       tool: "validate_write",
       model: opts.model,
       operation: approval.operation,
-      approval,
+      approval: validatedApproval,
       issues,
       approval_status: {
         stored,
@@ -363,6 +365,32 @@ export async function executeApprovedWrite(
           tool: "execute_approved_write",
           code: "WRITE_GATE_DENIED",
           error: block,
+        };
+      }
+    }
+    if (stored.values_list) {
+      for (const [i, entry] of stored.values_list.entries()) {
+        const block = policy.checkWriteValues(instance, stored.model, entry);
+        if (block) {
+          return {
+            success: false,
+            tool: "execute_approved_write",
+            code: "WRITE_GATE_DENIED",
+            error: `values_list[${i}]: ${block}`,
+          };
+        }
+      }
+    }
+
+    // One extra fields_get round trip, and only when validate stored a schema hash.
+    if (stored.fields_get_hash) {
+      const liveHash = await hashFieldsGet(await fieldsGet(transport, stored.model));
+      if (liveHash !== stored.fields_get_hash) {
+        return {
+          success: false,
+          tool: "execute_approved_write",
+          code: "WRITE_GATE_DENIED",
+          error: "fields_get schema changed since validate_write; re-run validate_write",
         };
       }
     }
@@ -472,8 +500,17 @@ export async function executeMethod(
     const denied = modelOpDenied(opts.modelAllowlist, opts.model, "method");
     if (denied) return { ...denied, tool: "execute_method" };
     const method = opts.method;
-    if (opts.model === "erpipe.mcp" && method === "render_report" && opts.fieldPolicy?.restrictsReads(opts.instance ?? "default")) {
-      return { success: false, tool: "execute_method", code: "FIELD_POLICY_DENIED", error: "PDF reports are disabled while this instance has field restrictions." };
+    if (
+      opts.model === "erpipe.mcp" &&
+      method === "render_report" &&
+      opts.fieldPolicy?.restrictsReads(opts.instance ?? "default")
+    ) {
+      return {
+        success: false,
+        tool: "execute_method",
+        code: "FIELD_POLICY_DENIED",
+        error: "PDF reports are disabled while this instance has field restrictions.",
+      };
     }
     const ormRead = new Set(["search", "search_read", "search_count", "read", "name_search", "fields_get"]);
     if (ormRead.has(method)) {

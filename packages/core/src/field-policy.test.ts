@@ -177,4 +177,43 @@ describe("FieldPolicy", () => {
     const p = FieldPolicy.fromDoc({ field_acl: { default: { "ir.attachment": { mode: "allow", fields: ["raw", "datas"] } } } });
     expect(p.filterFields("default", "ir.attachment", ["raw", "datas", "name"])).toEqual([["raw", "datas"], ["name"]]);
   });
+
+  it("rejects a fields value that is not an array of strings", () => {
+    expect(() =>
+      FieldPolicy.fromDoc({
+        field_acl: {
+          inst: { "res.partner": { mode: "deny", fields: "secret" as unknown as string[] } },
+        },
+      }),
+    ).toThrow("field_acl.inst.res.partner.fields must be an array of strings");
+    expect(() =>
+      FieldPolicy.fromDoc({
+        field_acl: {
+          inst: { "res.partner": { mode: "deny", fields: ["secret", 1] as unknown as string[] } },
+        },
+      }),
+    ).toThrow("field_acl.inst.res.partner.fields must be an array of strings");
+  });
+
+  it("accepts an array of field names", () => {
+    const p = FieldPolicy.fromDoc({
+      field_acl: { inst: { "res.partner": { mode: "deny", fields: ["secret"] } } },
+    });
+    expect(p.checkWriteValues("inst", "res.partner", { secret: 1 })).toMatch(/secret/);
+    expect(p.filterFields("inst", "res.partner", ["secret", "name"])).toEqual([
+      ["name"],
+      ["secret"],
+    ]);
+  });
+
+  it("keeps an empty rule when fields is omitted", () => {
+    const p = FieldPolicy.fromDoc({
+      field_acl: { inst: { "res.partner": { mode: "deny" } } },
+    });
+    expect(p.checkWriteValues("inst", "res.partner", { secret: 1 })).toBeNull();
+    expect(p.filterFields("inst", "res.partner", ["secret", "name"])).toEqual([
+      ["secret", "name"],
+      [],
+    ]);
+  });
 });

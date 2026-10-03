@@ -31,6 +31,42 @@ function isIPv6Literal(host: string): boolean {
   return host.includes(":");
 }
 
+function ipv4FromHextets(hi: number, lo: number): string {
+  return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+}
+
+/** Eight hextets. A dotted IPv4 tail is the last two. Returns null if the literal is not 8 words. */
+function expandIPv6(host: string): number[] | null {
+  let h = host;
+  const dotted = h.match(/^(.*):(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (dotted) {
+    const octets = [dotted[2], dotted[3], dotted[4], dotted[5]].map(Number);
+    if (octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+    const hi = ((octets[0]! << 8) | octets[1]!).toString(16);
+    const lo = ((octets[2]! << 8) | octets[3]!).toString(16);
+    h = `${dotted[1]}:${hi}:${lo}`;
+  }
+  const halves = h.split("::");
+  if (halves.length > 2) return null;
+  const parseSide = (side: string): number[] | null => {
+    if (side === "") return [];
+    const words: number[] = [];
+    for (const part of side.split(":")) {
+      if (!/^[0-9a-f]{1,4}$/.test(part)) return null;
+      words.push(Number.parseInt(part, 16));
+    }
+    return words;
+  };
+  const left = parseSide(halves[0] ?? "");
+  if (!left) return null;
+  if (halves.length === 1) return left.length === 8 ? left : null;
+  const right = parseSide(halves[1] ?? "");
+  if (!right) return null;
+  const missing = 8 - left.length - right.length;
+  if (missing < 0) return null;
+  return [...left, ...Array<number>(missing).fill(0), ...right];
+}
+
 function isPrivateIPv4(host: string): boolean {
   const parts = host.split(".").map(Number);
   if (parts.length !== 4 || parts.some((n) => !Number.isFinite(n) || n < 0 || n > 255)) {
@@ -69,8 +105,30 @@ function isBlockedIPv6(host: string): boolean {
   if (v4hex) {
     const hi = parseInt(v4hex[1]!, 16);
     const lo = parseInt(v4hex[2]!, 16);
-    const dotted = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+    const dotted = ipv4FromHextets(hi, lo);
     if (isPrivateIPv4(dotted)) return true;
+  }
+  // IPv4-translated (::ffff:0:a.b.c.d / ::ffff:0:hhhh:hhhh) and NAT64 64:ff9b::/96.
+  // Dotted tails are decoded too; URL.hostname often rewrites them to hex first.
+  const words = expandIPv6(h);
+  if (words) {
+    const translated =
+      words[0] === 0 &&
+      words[1] === 0 &&
+      words[2] === 0 &&
+      words[3] === 0 &&
+      words[4] === 0xffff &&
+      words[5] === 0;
+    const nat64 =
+      words[0] === 0x64 &&
+      words[1] === 0xff9b &&
+      words[2] === 0 &&
+      words[3] === 0 &&
+      words[4] === 0 &&
+      words[5] === 0;
+    if ((translated || nat64) && isPrivateIPv4(ipv4FromHextets(words[6]!, words[7]!))) {
+      return true;
+    }
   }
   // Unique local fc00::/7 (fc.. / fd..)
   if (h.startsWith("fc") || h.startsWith("fd")) {

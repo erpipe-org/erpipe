@@ -64,4 +64,22 @@ describe("assertSafeOdooUrl", () => {
   it("allows public IPv6 for self-host", () => {
     expect(() => assertSafeOdooUrl("https://[2001:4860:4860::8888]")).not.toThrow();
   });
+
+  it("blocks IPv4-translated and NAT64 embeds of private addresses", () => {
+    for (const url of [
+      "http://[::ffff:0:7f00:1]",
+      "http://[::ffff:0:127.0.0.1]",
+      "http://[64:ff9b::7f00:1]",
+      "http://[64:ff9b::127.0.0.1]",
+      "http://[64:ff9b::10.0.0.1]",
+    ]) {
+      expect(() => assertSafeOdooUrl(url), url).toThrow(/private|link-local/);
+    }
+    expect(() => assertSafeOdooUrl("http://[::ffff:0:8.8.8.8]")).not.toThrow();
+    expect(() => assertSafeOdooUrl("http://[64:ff9b::8.8.8.8]")).not.toThrow();
+    expect(() => assertSafeOdooUrl("http://[::1]")).not.toThrow();
+    expect(() => assertSafeOdooUrl("http://[0:0:0:0:0:0:0:1]")).not.toThrow();
+    expect(() => assertSafeOdooUrl("http://127.0.0.1")).not.toThrow();
+    expect(() => assertSafeOdooUrl("http://localhost")).not.toThrow();
+  });
 });

@@ -1,12 +1,13 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
-import { SelfhostMcp, type Env } from "./index";
+import { SelfhostMcp, createGuardedApiHandler, type Env } from "./index";
 
 // Replace only Cloudflare host bases. The real SelfhostMcp, McpServer, core and JSON2 transport run.
 vi.mock("agents/mcp", () => ({
   McpAgent: class {
     constructor(_ctx: unknown, public env: unknown) {}
+    static serve() { return { fetch: async () => new Response("authorized MCP") }; }
   },
 }));
 // OAuthProvider is real too; its external ESM import needs the Node-only host base.
@@ -172,4 +173,16 @@ describe("registered SelfhostMcp field-policy callbacks", () => {
     expect(requests.find(row => row.path === "/json/2/erpipe.mcp/render_report")?.body)
       .toEqual({ model: "sale.order", record_id: 42, report_name: "sale.report_saleorder", max_bytes: 2097152 });
   });
+});
+
+it("rejects legacy grants at the actual MCP guard and accepts owner-authorized matching grants", async () => {
+  const handler = createGuardedApiHandler("default");
+  const request = new Request("https://selfhost.example/default/mcp");
+  const env = {} as Env;
+  for (const props of [undefined, {slug: "default"}, {slug: "default", ownerAuthVersion: 0}]) {
+    expect((await handler.fetch(request, env, {props} as any)).status).toBe(401);
+  }
+  expect((await handler.fetch(request, env, {props: {slug: "other", ownerAuthVersion: 1}} as any)).status).toBe(403);
+  const ok = await handler.fetch(request, env, {props: {slug: "default", ownerAuthVersion: 1}} as any);
+  expect(ok.status).toBe(200); expect(await ok.text()).toBe("authorized MCP");
 });

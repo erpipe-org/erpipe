@@ -151,6 +151,7 @@ export {
 export {
   chatterPost,
   countExecuteMethodIds,
+  hashFieldsGet,
   executeApprovedWrite,
   executeMethod,
   PHASE3_TOOLS,

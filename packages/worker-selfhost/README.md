@@ -20,6 +20,21 @@ npm run dev:selfhost
 - Home: http://127.0.0.1:8787/
 - MCP: http://127.0.0.1:8787/default/mcp
 
+## Owner authorization
+
+Before exposing this Worker, set a random `SELFHOST_AUTH_SECRET` of at least 32 characters.
+The browser prompts for username `owner` and that secret when a client asks to connect.
+Missing configuration refuses consent. HTTPS is required except on loopback for local development.
+OAuth requests are stored server-side and bound to the owner's browser; submitted email values
+cannot change the instance identity. Existing OAuth tokens without owner authorization are refused at the MCP endpoint;
+reconnect each client and approve it as the owner after upgrading.
+
+For local development put the secret in the ignored `.dev.vars` file. For deployment:
+
+```bash
+npx wrangler secret put SELFHOST_AUTH_SECRET --config packages/worker-selfhost/wrangler.jsonc
+```
+
 ## Deploy
 
 Create a KV namespace, put the id in `wrangler.jsonc`, then:
@@ -32,6 +47,7 @@ npm run deploy:selfhost
 
 | Var | Default | Meaning |
 |-----|---------|---------|
+| `SELFHOST_AUTH_SECRET` | — | Required owner password, at least 32 random characters; keep in Worker secrets |
 | `CONNECTION_SLUG` | `default` | Path segment for MCP URL |
 | `ODOO_URL` | — | Odoo base URL |
 | `ODOO_DB` | — | Database name |

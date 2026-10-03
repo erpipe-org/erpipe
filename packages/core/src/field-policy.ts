@@ -15,6 +15,10 @@ export type FieldPolicyDoc = {
 const WRITE_ALWAYS_KEPT = new Set(["id", "display_name"]);
 const READ_ALWAYS_KEPT = new Set(["id"]);
 
+function isStringList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
 export class FieldPolicy {
   private readonly byInstance: Map<string, Map<string, ModelFieldRule>>;
 
@@ -29,6 +33,9 @@ export class FieldPolicy {
       const m = new Map<string, ModelFieldRule>();
       for (const [model, rule] of Object.entries(models ?? {})) {
         const mode = rule.mode === "allow" ? "allow" : "deny";
+        if (rule.fields !== undefined && !isStringList(rule.fields)) {
+          throw new Error(`field_acl.${instance}.${model}.fields must be an array of strings`);
+        }
         m.set(model, { mode, fields: [...(rule.fields ?? [])] });
       }
       by.set(instance, m);

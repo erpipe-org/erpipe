@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Self-host client connections now require the instance owner to sign in before granting access. Set a strong `SELFHOST_AUTH_SECRET` before enabling new connections.
+
+- Approved writes are refused when live `fields_get` no longer matches the hash stored at validation. Re-run `validate_write` after a schema change. The extra `fields_get` runs only when that hash is present.
+- A field-policy `fields` value that is not an array of strings is rejected. A string is no longer read as one character per name. Omitting `fields` still means an empty list.
+- Odoo URLs that embed a private or loopback IPv4 address in IPv4-translated (`::ffff:0:`) or NAT64 (`64:ff9b::/96`) form are blocked, including dotted and hex tails. `::1`, `127.0.0.1`, and `localhost` stay allowed for self-host.
+
 - Invalid search filters now explain how to correct the input before retrying, and filter descriptions include a ready-to-use example. Existing valid filters continue to work.
 
 ### Odoo 20 Community candidate

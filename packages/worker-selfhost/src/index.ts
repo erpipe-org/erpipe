@@ -58,6 +58,7 @@ import { registerResources } from "./resources";
 import { mcpPath, parseSlugFromPath } from "./routes";
 
 export type Props = {
+  ownerAuthVersion?: number;
   userId: string;
   email: string;
   slug: string;
@@ -68,6 +69,7 @@ export type Env = {
   OAUTH_KV: KVNamespace;
   MCP_OBJECT: DurableObjectNamespace;
   CONNECTION_SLUG?: string;
+  SELFHOST_AUTH_SECRET?: string;
   ODOO_URL?: string;
   ODOO_DB?: string;
   ODOO_API_KEY?: string;
@@ -763,7 +765,7 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
   }
 }
 
-function createGuardedApiHandler(expectedSlug: string) {
+export function createGuardedApiHandler(expectedSlug: string) {
   const inner = SelfhostMcp.serve("/:slug/mcp");
 
   return {
@@ -774,6 +776,9 @@ function createGuardedApiHandler(expectedSlug: string) {
       }
 
       const bound = ctx.props;
+      if (bound?.ownerAuthVersion !== 1) {
+        return new Response(JSON.stringify({ error: "invalid_token", message: "Reconnect and authorize with the instance owner." }), {status: 401, headers: {"content-type": "application/json", "WWW-Authenticate": 'Bearer error="invalid_token"'}});
+      }
       if (bound?.slug && bound.slug !== pathSlug) {
         return new Response(
           JSON.stringify({
