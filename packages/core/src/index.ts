@@ -184,3 +184,4 @@ export const PHASE1_TOOLS = [
   "get_model_fields",
   "health_check",
 ] as const;
+export { domainInputSchema, DOMAIN_INPUT_HINT } from "./domain-input.js";

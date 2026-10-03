@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Invalid search filters now explain how to correct the input before retrying, and filter descriptions include a ready-to-use example. Existing valid filters continue to work.
+
 ### Odoo 20 Community candidate
 
 - Prepare Odoo 20 Community support for reads, HR dates, attachments, grouped totals and approved changes. Local tests also cover owner approval and the optional 20.0 Bridge; production rollout remains separate.

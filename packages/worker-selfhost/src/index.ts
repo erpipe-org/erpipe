@@ -3,6 +3,7 @@
  */
 import OAuthProvider from "@cloudflare/workers-oauth-provider";
 import {
+  domainInputSchema,
   aggregateRecords,
   buildDomainTool,
   businessPackReportLive,
@@ -292,10 +293,10 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
 
     this.server.tool(
       "search_records",
-      "Search Odoo records. Omit fields; prefer query=; default limit 10, max 50; never empty query+domain.",
+      "Search Odoo records. Omit fields; prefer query=; default limit 10, max 50; never empty query+domain. Pass domain as a native JSON array, e.g. [[\"id\",\"in\",[101,102]]].",
       {
         model: z.string(),
-        domain: z.unknown().optional(),
+        domain: domainInputSchema,
         fields: z.array(z.string()).optional(),
         limit: z.number().int().positive().max(50).optional(),
         offset: z.number().int().nonnegative().optional(),
@@ -390,7 +391,7 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
         model: z.string(),
         group_by: z.array(z.string()),
         measures: z.array(z.string()).optional(),
-        domain: z.unknown().optional(),
+        domain: domainInputSchema,
         lazy: z.boolean().optional(),
         limit: z.number().int().positive().optional(),
         offset: z.number().int().nonnegative().optional(),
@@ -463,7 +464,7 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
       {
         model: z.string(),
         operation: z.string().optional(),
-        domain: z.unknown().optional(),
+        domain: domainInputSchema,
         record_ids: z.array(z.number().int().positive()).optional(),
         expected_count: z.number().int().nonnegative().optional(),
         limit: z.number().int().positive().optional(),
@@ -479,7 +480,7 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
       "Read ir.attachment metadata or base64 content (size-capped, read-only)",
       {
         attachment_id: z.number().int().positive().optional(),
-        domain: z.unknown().optional(),
+        domain: domainInputSchema,
         limit: z.number().int().positive().optional(),
         max_bytes: z.number().int().positive().optional(),
         include_datas: z.boolean().optional(),

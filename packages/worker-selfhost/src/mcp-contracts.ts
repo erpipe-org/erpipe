@@ -51,8 +51,23 @@ export function installCloudV1ContractCompatibility(server: McpServer): void {
       return originalSetRequestHandler(schema, handler);
     }
     registry.setRequestHandler = originalSetRequestHandler;
-    return originalSetRequestHandler(schema, async (...args: unknown[]) =>
-      addCloudV1ToolContracts(await handler(...args)),
-    );
+    return originalSetRequestHandler(schema, async (...args: unknown[]) => {
+      const result = await handler(...args);
+      const pinned = addCloudV1ToolContracts(result);
+      if (!isRecord(result) || !Array.isArray(result.tools) || !isRecord(pinned) || !Array.isArray(pinned.tools)) {
+        return pinned;
+      }
+      // Keep the current domain guidance while preserving all other legacy contracts.
+      const domains = new Map(result.tools.flatMap((tool) => {
+        if (!isRecord(tool) || !isRecord(tool.inputSchema) || !isRecord(tool.inputSchema.properties)) return [];
+        const domain = tool.inputSchema.properties.domain;
+        return domain ? [[tool.name, domain] as const] : [];
+      }));
+      return { ...pinned, tools: pinned.tools.map((tool) => {
+        if (!isRecord(tool) || !isRecord(tool.inputSchema) || !domains.has(tool.name)) return tool;
+        const properties = isRecord(tool.inputSchema.properties) ? tool.inputSchema.properties : {};
+        return { ...tool, inputSchema: { ...tool.inputSchema, properties: { ...properties, domain: domains.get(tool.name) } } };
+      }) };
+    });
   };
 }

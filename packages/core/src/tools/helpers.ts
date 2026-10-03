@@ -1,4 +1,5 @@
 import { isOdooError, OdooError } from "../errors.js";
+import { DOMAIN_INPUT_HINT } from "../domain-input.js";
 import { DEFAULT_MAX_SMART_FIELDS, selectSmartFields } from "../smart-fields.js";
 import { FIELDS_GET_ATTRIBUTES } from "../transport/json2-map.js";
 import type { OdooTransport } from "../transport/types.js";
@@ -35,7 +36,8 @@ export function fail(error: unknown, tool?: string): ToolResult {
     const base = tool
       ? { success: false as const, tool, error: error.message, code: error.code }
       : { success: false as const, error: error.message, code: error.code };
-    return hint ? { ...base, hint } : base;
+    const result = error.code === "VALIDATION_ERROR" ? { ...base, retryable: false } : base;
+    return hint ? { ...result, hint } : result;
   }
   const message = error instanceof Error ? error.message : String(error);
   const hint = synthesizedHint(message);
@@ -80,7 +82,12 @@ export function clampLimit(limit: number, maximum = MAX_SEARCH_LIMIT): number {
 export function normalizeDomainInput(domain: unknown): unknown[] {
   if (domain == null || domain === "") return [];
   if (typeof domain === "string") {
-    const parsed = JSON.parse(domain) as unknown;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(domain) as unknown;
+    } catch {
+      throw new OdooError("VALIDATION_ERROR", "Invalid JSON in domain.", DOMAIN_INPUT_HINT);
+    }
     return normalizeDomainInput(parsed);
   }
   if (Array.isArray(domain)) return domain;

@@ -37,7 +37,7 @@ Every Odoo-bound hosted tool requires an explicit `instance` key (`list_instance
 
 | Tool | Purpose |
 |------|---------|
-| `search_records` | Query or domain search. Omit `fields`. Default limit 10, max 50. Empty query+domain is rejected (`EMPTY_SEARCH`). |
+| `search_records` | Query or domain search. Omit `fields`. Default limit 10, max 50. Prefer native JSON arrays for `domain`, e.g. `[["id","in",[101,102]]]`. Valid JSON strings and `{conditions:[{field,operator,value}]}` remain supported. Malformed JSON returns `VALIDATION_ERROR`, `retryable:false` and a correction hint before any search RPC; correct the filter before retrying. Empty query+domain is rejected (`EMPTY_SEARCH`). |
 | `model_facts` | Model intent snapshot (search / write / domain / overview) |
 | `read_record` | Read records by id |
 | `build_domain` | Build Odoo domain from structured input |
