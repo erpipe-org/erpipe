@@ -11,6 +11,7 @@ export type OdooErrorCode =
   | "TIMEOUT"
   | "TRANSPORT_ERROR"
   | "WRITE_GATE_DENIED"
+  | "FIELD_POLICY_DENIED"
   | "LIMIT_EXCEEDED"
   | "UNKNOWN";
 

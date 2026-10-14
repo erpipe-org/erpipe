@@ -2,8 +2,13 @@ import { assertDomainList } from "./domain.js";
 import { binaryBase64 } from "./binary.js";
 import { FieldPolicy } from "./field-policy.js";
 import { type ModelAllowlist, modelOpDenied } from "./model-allowlist.js";
-import { fieldsGet, validateModelName } from "./tools/helpers.js";
-import { selectSmartFields } from "./smart-fields.js";
+import {
+  assertDomainAndOrderAllowed,
+  fieldsGet,
+  filterFieldsMetadata,
+  validateModelName,
+} from "./tools/helpers.js";
+import { isSensitiveFieldName, selectSmartFields } from "./smart-fields.js";
 import type { OdooTransport } from "./transport/types.js";
 
 export const CLOUD_V1_RESOURCES = [
@@ -90,6 +95,41 @@ export function estimatedBase64Bytes(value: string): number {
   return Math.max(0, Math.floor((padded.length * 3) / 4) - padding);
 }
 
+/** Parse Odoo `context: { bin_size: true }` size probe result if present. */
+export function parseBinSizeProbe(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
+    return Math.floor(value);
+  }
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    const obj = value as { size?: unknown; content?: unknown; data?: unknown };
+    if (
+      typeof obj.size === "number" &&
+      Number.isFinite(obj.size) &&
+      obj.content === undefined &&
+      obj.data === undefined
+    ) {
+      return Math.floor(obj.size);
+    }
+  }
+  if (typeof value === "string") {
+    const m = /^\s*(\d+(?:\.\d+)?)\s*(b|bytes?|kb|kib|mb|mib|gb|gib)\s*$/i.exec(value);
+    if (m) {
+      const n = Number.parseFloat(m[1]!);
+      const unit = m[2]!.toLowerCase();
+      const mult =
+        unit === "gb" || unit === "gib"
+          ? 1024 * 1024 * 1024
+          : unit === "mb" || unit === "mib"
+            ? 1024 * 1024
+            : unit === "kb" || unit === "kib"
+              ? 1024
+              : 1;
+      return Math.round(n * mult);
+    }
+  }
+  return null;
+}
+
 async function modelsPayload(
   transport: OdooTransport,
   allowlist?: ModelAllowlist,
@@ -142,13 +182,21 @@ async function readBinaryField(
     maxBytes: number;
   },
 ): Promise<Record<string, unknown>> {
+  if (isSensitiveFieldName(opts.field)) {
+    return { error: `field policy denies read of sensitive field ${opts.field}` };
+  }
   const [, redacted] = opts.fieldPolicy.filterFields(opts.instance, opts.model, [opts.field]);
   if (redacted.length) {
     return { error: `field policy denies read of ${opts.field}` };
   }
   const meta = await fieldsGet(transport, opts.model);
-  const field = opts.model === "ir.attachment" && opts.field === "datas" && (await transport.serverVersion()).major >= 20 ? "raw" : opts.field;
-  const fieldMeta = meta[field];
+  const field =
+    opts.model === "ir.attachment" &&
+    opts.field === "datas" &&
+    (await transport.serverVersion()).major >= 20
+      ? "raw"
+      : opts.field;
+  const fieldMeta = Object.hasOwn(meta, field) ? meta[field] : undefined;
   const fieldType =
     fieldMeta && typeof fieldMeta === "object"
       ? String((fieldMeta as { type?: unknown }).type ?? "")
@@ -156,13 +204,48 @@ async function readBinaryField(
   if (fieldType !== "binary") {
     return { error: `field ${opts.field} is not binary` };
   }
-  const rows = asRecords(
-    await transport.executeKw(opts.model, "read", [[opts.recordId], [field]], {}),
+  // Probe size first with context.bin_size = true so real Odoo servers do not
+  // serialize multi-MB base64 blobs when over maxBytes.
+  const probeRows = asRecords(
+    await transport.executeKw(opts.model, "read", [[opts.recordId], [field]], {
+      context: { bin_size: true },
+    }),
   );
-  if (!rows.length) {
+  if (!probeRows.length) {
     return { error: `Record not found: ${opts.model} ID ${opts.recordId}` };
   }
-  const value = rows[0]![field];
+  let value = probeRows[0]![field];
+  if (value == null || value === false) {
+    return {
+      model: opts.model,
+      id: opts.recordId,
+      field: opts.field,
+      value: null,
+      datas_included: false,
+    };
+  }
+  const probedBytes = parseBinSizeProbe(value);
+  if (probedBytes !== null) {
+    if (probedBytes > opts.maxBytes) {
+      return {
+        model: opts.model,
+        id: opts.recordId,
+        field: opts.field,
+        omitted: true,
+        reason: "size_cap",
+        estimated_bytes: probedBytes,
+        max_bytes: opts.maxBytes,
+        datas_included: false,
+      };
+    }
+    const fullRows = asRecords(
+      await transport.executeKw(opts.model, "read", [[opts.recordId], [field]], {}),
+    );
+    if (!fullRows.length) {
+      return { error: `Record not found: ${opts.model} ID ${opts.recordId}` };
+    }
+    value = fullRows[0]![field];
+  }
   const raw = binaryBase64(value);
   if (value == null || value === false) {
     return {
@@ -232,7 +315,13 @@ export async function readCloudV1Resource(uri: URL, context: OdooResourceContext
         }),
       );
       const info = rows[0] ?? { error: `Model ${model} not found` };
-      return JSON.stringify({ ...info, fields: await fieldsGet(transport, model) }, null, 2);
+      const rawFields = await fieldsGet(transport, model);
+      const filteredFields = Object.fromEntries(
+        Object.entries(filterFieldsMetadata(rawFields, fieldPolicy, instance, model)).filter(
+          ([k]) => !isSensitiveFieldName(k),
+        ),
+      );
+      return JSON.stringify({ ...info, fields: filteredFields }, null, 2);
     }
 
     if (uri.hostname === "record" && parts.length === 3) {
@@ -270,6 +359,14 @@ export async function readCloudV1Resource(uri: URL, context: OdooResourceContext
     if (uri.hostname === "search" && parts.length >= 2) {
       const domain = JSON.parse(parts.slice(1).join("/")) as unknown;
       assertDomainList(domain);
+      assertDomainAndOrderAllowed(
+        model,
+        domain as unknown[],
+        null,
+        fieldPolicy,
+        instance,
+        context.modelAllowlist,
+      );
       const rows = asRecords(
         await transport.executeKw(model, "search_read", [domain], { limit: 10, fields: await resourceFields(transport, model, fieldPolicy, instance) }),
       );

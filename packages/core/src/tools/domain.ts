@@ -63,7 +63,7 @@ export function buildDomain(input: {
       });
       continue;
     }
-    if (input.fields_metadata != null && !(field in input.fields_metadata)) {
+    if (input.fields_metadata != null && !Object.hasOwn(input.fields_metadata, field)) {
       issues.push({
         code: "unknown_field",
         severity: "error",

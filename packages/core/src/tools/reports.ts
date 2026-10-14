@@ -10,7 +10,14 @@ import type { OdooTransport } from "../transport/types.js";
 import { type ModelAllowlist, modelOpDenied } from "../model-allowlist.js";
 import type { FieldPolicy } from "../field-policy.js";
 import { BUSINESS_PACKS } from "./business-packs.js";
-import { ABS_MAX_LIMIT, clampLimit, fail, type ToolResult, validateModelName } from "./helpers.js";
+import {
+  ABS_MAX_LIMIT,
+  clampLimit,
+  fail,
+  type ToolResult,
+  validateMethodName,
+  validateModelName,
+} from "./helpers.js";
 import { classifyMethodSafety } from "./method-safety.js";
 
 export type { BusinessPackDefinition } from "./business-packs.js";
@@ -52,7 +59,7 @@ function buildJson2Body(
 
   for (let i = 0; i < Math.min(positional.length, argNames.length); i++) {
     const name = argNames[i]!;
-    if (name in body) {
+    if (Object.hasOwn(body, name)) {
       warnings.push({
         code: "json2_duplicate_argument",
         message: `${model}.${method} received '${name}' both positionally and as a keyword; keeping the keyword value.`,
@@ -136,7 +143,7 @@ function classifyFindingAction(code: string, severity: string): string {
     custom_view: "no_action",
     non_installable_module: "no_action",
   };
-  if (overrides[code]) return overrides[code]!;
+  if (Object.hasOwn(overrides, code)) return overrides[code]!;
   const sev = severity.toLowerCase();
   if (sev === "error") return "needs_script";
   if (sev === "warning") return "needs_review";
@@ -180,6 +187,8 @@ export function generateJson2Payload(opts: {
 }): ToolResult {
   try {
     const { model, method } = opts;
+    validateModelName(model);
+    validateMethodName(method);
     const path = `/json/2/${model}/${method}`;
     const { body, warnings } = buildJson2Body(model, method, opts.args, opts.kwargs, majorVersion(opts.target_version) || 19);
     if (method === "read_group" && majorVersion(opts.target_version) >= 20) {
@@ -540,7 +549,7 @@ export function businessPackReport(opts: {
   installed_modules?: string[] | null;
 }): ToolResult {
   const packKey = opts.pack.trim().toLowerCase();
-  if (!(packKey in BUSINESS_PACKS)) {
+  if (!Object.hasOwn(BUSINESS_PACKS, packKey)) {
     return {
       success: false,
       tool: "business_pack_report",
@@ -591,6 +600,7 @@ export async function businessPackReportLive(
     pack: string;
     use_live_metadata?: boolean;
     module_limit?: number;
+    modelAllowlist?: ModelAllowlist;
   },
 ): Promise<ToolResult> {
   try {
@@ -608,25 +618,32 @@ export async function businessPackReportLive(
           availableModels = rows
             .map((r) => r.model)
             .filter((m): m is string => typeof m === "string");
+          if (opts.modelAllowlist && !opts.modelAllowlist.isOpen()) {
+            availableModels = availableModels.filter((m) =>
+              opts.modelAllowlist!.allows(m, "read"),
+            );
+          }
         }
       } catch {
         availableModels = null;
       }
-      try {
-        const limit = clampLimit(opts.module_limit ?? 200, ABS_MAX_LIMIT);
-        const mods = (await transport.executeKw(
-          "ir.module.module",
-          "search_read",
-          [[["state", "=", "installed"]]],
-          { fields: ["name"], limit, order: "name ASC" },
-        )) as { name?: string }[];
-        if (Array.isArray(mods)) {
-          installedModules = mods
-            .map((m) => m.name)
-            .filter((n): n is string => typeof n === "string");
+      if (!opts.modelAllowlist || opts.modelAllowlist.allows("ir.module.module", "read")) {
+        try {
+          const limit = clampLimit(opts.module_limit ?? 200, ABS_MAX_LIMIT);
+          const mods = (await transport.executeKw(
+            "ir.module.module",
+            "search_read",
+            [[["state", "=", "installed"]]],
+            { fields: ["name"], limit, order: "name ASC" },
+          )) as { name?: string }[];
+          if (Array.isArray(mods)) {
+            installedModules = mods
+              .map((m) => m.name)
+              .filter((n): n is string => typeof n === "string");
+          }
+        } catch {
+          installedModules = null;
         }
-      } catch {
-        installedModules = null;
       }
     }
 

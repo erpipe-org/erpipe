@@ -39,4 +39,16 @@ describe("parseMethodResponse", () => {
       { id: 2, name: "B" },
     ]);
   });
+
+  it("defines __proto__ as an own property without mutating prototype", () => {
+    const xml = `<?xml version="1.0"?><methodResponse><params><param><value><struct>
+<member><name>__proto__</name><value><struct><member><name>polluted</name><value><boolean>1</boolean></value></member></struct></value></member>
+<member><name>id</name><value><int>1</int></value></member>
+</struct></value></param></params></methodResponse>`;
+    const parsed = parseMethodResponse(xml) as Record<string, unknown>;
+    expect(Object.getPrototypeOf(parsed)).toBe(Object.prototype);
+    expect((parsed as { polluted?: unknown }).polluted).toBeUndefined();
+    expect(Object.hasOwn(parsed, "__proto__")).toBe(true);
+    expect(parsed.id).toBe(1);
+  });
 });

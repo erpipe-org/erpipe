@@ -76,21 +76,43 @@ export type ApprovalTokenStore = {
   consume(token: string, now: number): Promise<WriteApproval | null>;
 };
 
+export const MAX_MEMORY_APPROVAL_TOKENS = 1_000;
+
 /** In-memory store for tests / single-process self-host. */
 export class MemoryApprovalStore implements ApprovalTokenStore {
   private readonly map = new Map<
     string,
-    { payload: WriteApproval; expiresAt: number; consumed: boolean }
+    { payload: WriteApproval; expiresAt: number }
   >();
+  private readonly maxEntries: number;
+
+  constructor(maxEntries = MAX_MEMORY_APPROVAL_TOKENS) {
+    this.maxEntries = maxEntries;
+  }
 
   async issue(token: string, payload: WriteApproval, expiresAt: number): Promise<void> {
-    this.map.set(token, { payload, expiresAt, consumed: false });
+    const now = Date.now();
+    for (const [k, row] of this.map.entries()) {
+      if (row.expiresAt < now) {
+        this.map.delete(k);
+      }
+    }
+    if (this.map.has(token)) {
+      this.map.delete(token);
+    }
+    while (this.map.size >= this.maxEntries) {
+      const oldestKey = this.map.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.map.delete(oldestKey);
+    }
+    this.map.set(token, { payload, expiresAt });
   }
 
   async consume(token: string, now: number): Promise<WriteApproval | null> {
     const row = this.map.get(token);
-    if (!row || row.consumed || row.expiresAt < now) return null;
-    row.consumed = true;
+    if (!row) return null;
+    this.map.delete(token);
+    if (row.expiresAt < now) return null;
     return row.payload;
   }
 }

@@ -16,10 +16,44 @@ import { FieldPolicy } from "../field-policy.js";
 import { type ModelAllowlist, type ModelOp, modelOpDenied } from "../model-allowlist.js";
 import { attachOdooWebUrls } from "../odoo-web-url.js";
 import type { OdooTransport } from "../transport/types.js";
-import { fail as failBase, fieldsGet, type ToolResult, validateModelName } from "./helpers.js";
+import {
+  fail as failBase,
+  fieldsGet,
+  type ToolResult,
+  validateMethodName,
+  validateModelName,
+} from "./helpers.js";
 import { classifyMethodSafety } from "./method-safety.js";
 
 export type { ToolResult };
+
+export const MAX_CHATTER_BODY_LENGTH = 10_000;
+
+const BLOCKED_CONTEXT_KEYS = new Set([
+  "tracking_disable",
+  "mail_notrack",
+  "mail_create_nolog",
+  "mail_create_nosubscribe",
+  "mail_auto_subscribe_no_notify",
+]);
+
+export function sanitizeOdooContext(
+  ctx: Record<string, unknown> | null | undefined,
+): Record<string, unknown> {
+  if (!ctx || typeof ctx !== "object" || Array.isArray(ctx)) return {};
+  return Object.fromEntries(
+    Object.entries(ctx).filter(([k]) => !BLOCKED_CONTEXT_KEYS.has(k)),
+  );
+}
+
+function escapeChatterHtml(s: string): string {
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
 
 function fail(tool: string, error: unknown): ToolResult {
   return failBase(error, tool);
@@ -36,6 +70,18 @@ export async function hashFieldsGet(fields: Record<string, unknown>): Promise<st
   return sha256Hex(canonicalJson(fields));
 }
 
+const DENIED_X2MANY_CODES = new Set<unknown>([0, 1, 2, 5, "create", "update", "delete", "clear"]);
+
+function hasDeniedX2ManyCommand(value: unknown): boolean {
+  if (!Array.isArray(value)) return false;
+  for (const item of value) {
+    if (Array.isArray(item) && item.length >= 1 && DENIED_X2MANY_CODES.has(item[0])) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function metadataIssuesForValues(
   values: Record<string, unknown>,
   fieldsMetadata: Record<string, unknown>,
@@ -44,7 +90,7 @@ function metadataIssuesForValues(
   const issues: { code: string; severity: string; message: string }[] = [];
   const prefix = label ? `${label}: ` : "";
   for (const fieldName of Object.keys(values).sort()) {
-    const meta = fieldsMetadata[fieldName];
+    const meta = Object.hasOwn(fieldsMetadata, fieldName) ? fieldsMetadata[fieldName] : undefined;
     if (!meta || typeof meta !== "object") {
       issues.push({
         code: "unknown_field",
@@ -59,6 +105,17 @@ function metadataIssuesForValues(
         code: "readonly_field",
         severity: "error",
         message: `${prefix}${JSON.stringify(fieldName)} is readonly in fields_get metadata.`,
+      });
+    }
+    if (
+      (m.type === "one2many" || m.type === "many2many") &&
+      hasDeniedX2ManyCommand(values[fieldName])
+    ) {
+      const targetModel = typeof m.relation === "string" ? m.relation : "related model";
+      issues.push({
+        code: "nested_x2many_command_denied",
+        severity: "error",
+        message: `${prefix}${JSON.stringify(fieldName)} contains nested x2many create/write/unlink/clear commands (0/1/2/5). Mutate ${targetModel} via dedicated gated write calls instead.`,
       });
     }
   }
@@ -96,7 +153,23 @@ export async function previewWrite(opts: {
     }
     const values = { ...(opts.values ?? {}) };
     const valuesList = opts.values_list ? opts.values_list.map((e) => ({ ...e })) : null;
-    const recordIds = [...(opts.record_ids ?? [])].map(Number);
+    const rawRecordIds = [...(opts.record_ids ?? [])];
+    const recordIds = rawRecordIds.map(Number);
+
+    if (rawRecordIds.length > MAX_WRITE_BATCH_SIZE) {
+      issues.push({
+        code: "record_ids_too_large",
+        severity: "error",
+        message: `record_ids cap is ${MAX_WRITE_BATCH_SIZE}.`,
+      });
+    }
+    if (recordIds.some((id) => !Number.isInteger(id) || id < 1)) {
+      issues.push({
+        code: "invalid_record_ids",
+        severity: "error",
+        message: "record_ids must contain only positive integers.",
+      });
+    }
 
     if (valuesList != null) {
       if (operation !== "create") {
@@ -148,12 +221,31 @@ export async function previewWrite(opts: {
       });
     }
 
+    const checkNestedX2Many = (obj: Record<string, unknown>, prefix = "") => {
+      for (const [k, v] of Object.entries(obj)) {
+        if (hasDeniedX2ManyCommand(v)) {
+          issues.push({
+            code: "nested_x2many_command_denied",
+            severity: "error",
+            message: `${prefix}${JSON.stringify(k)} contains nested x2many create/write/unlink/clear commands (0/1/2/5). Mutate child records via dedicated gated write calls instead.`,
+          });
+        }
+      }
+    };
+    if (valuesList) {
+      for (const [i, entry] of valuesList.entries()) {
+        checkNestedX2Many(entry, `values_list[${i}]: `);
+      }
+    } else {
+      checkNestedX2Many(values);
+    }
+
     const canonical = {
       model: opts.model,
       operation,
       record_ids: recordIds,
       values,
-      context: { ...(opts.context ?? {}) },
+      context: sanitizeOdooContext(opts.context),
       instance: opts.instance.trim(),
       ...(valuesList != null ? { values_list: valuesList } : {}),
     };
@@ -367,6 +459,16 @@ export async function executeApprovedWrite(
           error: block,
         };
       }
+      for (const [k, v] of Object.entries(stored.values)) {
+        if (hasDeniedX2ManyCommand(v)) {
+          return {
+            success: false,
+            tool: "execute_approved_write",
+            code: "WRITE_GATE_DENIED",
+            error: `Field ${JSON.stringify(k)} contains nested x2many commands (0/1/2/5).`,
+          };
+        }
+      }
     }
     if (stored.values_list) {
       for (const [i, entry] of stored.values_list.entries()) {
@@ -378,6 +480,16 @@ export async function executeApprovedWrite(
             code: "WRITE_GATE_DENIED",
             error: `values_list[${i}]: ${block}`,
           };
+        }
+        for (const [k, v] of Object.entries(entry)) {
+          if (hasDeniedX2ManyCommand(v)) {
+            return {
+              success: false,
+              tool: "execute_approved_write",
+              code: "WRITE_GATE_DENIED",
+              error: `values_list[${i}]: Field ${JSON.stringify(k)} contains nested x2many commands (0/1/2/5).`,
+            };
+          }
         }
       }
     }
@@ -396,28 +508,35 @@ export async function executeApprovedWrite(
     }
 
     const op = stored.operation;
+    const safeContext = stored.context ? sanitizeOdooContext(stored.context) : undefined;
+    const contextKwarg =
+      safeContext && Object.keys(safeContext).length > 0 ? { context: safeContext } : {};
     let result: unknown;
     if (op === "create") {
       if (stored.values_list?.length) {
-        result = await transport.executeKw(stored.model, "create", [stored.values_list], {
-          ...(stored.context ? { context: stored.context } : {}),
-        });
+        result = await transport.executeKw(
+          stored.model,
+          "create",
+          [stored.values_list],
+          contextKwarg,
+        );
       } else {
-        result = await transport.executeKw(stored.model, "create", [stored.values], {
-          ...(stored.context ? { context: stored.context } : {}),
-        });
+        result = await transport.executeKw(stored.model, "create", [stored.values], contextKwarg);
       }
     } else if (op === "write") {
       result = await transport.executeKw(
         stored.model,
         "write",
         [stored.record_ids, stored.values],
-        { ...(stored.context ? { context: stored.context } : {}) },
+        contextKwarg,
       );
     } else if (op === "unlink") {
-      result = await transport.executeKw(stored.model, "unlink", [stored.record_ids], {
-        ...(stored.context ? { context: stored.context } : {}),
-      });
+      result = await transport.executeKw(
+        stored.model,
+        "unlink",
+        [stored.record_ids],
+        contextKwarg,
+      );
     } else {
       return {
         success: false,
@@ -466,11 +585,21 @@ export async function chatterPost(
     validateModelName(opts.model);
     const denied = modelOpDenied(opts.modelAllowlist, opts.model, "write");
     if (denied) return { ...denied, tool: "chatter_post" };
-    if (opts.record_id < 1) {
+    if (!Number.isInteger(opts.record_id) || opts.record_id < 1) {
       throw new OdooError("VALIDATION_ERROR", "record_id must be > 0");
     }
+    if (typeof opts.body !== "string" || !opts.body.trim()) {
+      throw new OdooError("VALIDATION_ERROR", "body must be a non-empty string");
+    }
+    if (opts.body.length > MAX_CHATTER_BODY_LENGTH) {
+      throw new OdooError(
+        "VALIDATION_ERROR",
+        `body exceeds maximum length of ${MAX_CHATTER_BODY_LENGTH} characters`,
+      );
+    }
+    const safeBody = escapeChatterHtml(opts.body);
     const result = await transport.executeKw(opts.model, "message_post", [[opts.record_id]], {
-      body: opts.body,
+      body: safeBody,
       message_type: "comment",
       subtype_xmlid: "mail.mt_note",
     });
@@ -497,6 +626,7 @@ export async function executeMethod(
 ): Promise<ToolResult> {
   try {
     validateModelName(opts.model);
+    validateMethodName(opts.method);
     const denied = modelOpDenied(opts.modelAllowlist, opts.model, "method");
     if (denied) return { ...denied, tool: "execute_method" };
     const method = opts.method;
@@ -591,6 +721,12 @@ export async function executeMethod(
     }
     const safety = classifyMethodSafety(method);
     const explicitlyReadOnly = safety.safety === "read_only" && safety.confidence === "high";
+    const opDenied = modelOpDenied(
+      opts.modelAllowlist,
+      opts.model,
+      explicitlyReadOnly ? "read" : "write",
+    );
+    if (opDenied) return { ...opDenied, tool: "execute_method" };
     if (!explicitlyReadOnly && !opts.writesEnabled) {
       return {
         success: false,
@@ -599,11 +735,15 @@ export async function executeMethod(
         error: "writes_enabled required for methods not explicitly classified read-only",
       };
     }
+    const safeKwargs: Record<string, unknown> = { ...(opts.kwargs ?? {}) };
+    if (safeKwargs.context && typeof safeKwargs.context === "object") {
+      safeKwargs.context = sanitizeOdooContext(safeKwargs.context as Record<string, unknown>);
+    }
     const result = await transport.executeKw(
       opts.model,
       method,
       opts.args ?? [],
-      opts.kwargs ?? {},
+      safeKwargs,
     );
     const idCount = countExecuteMethodIds(opts.args);
     const report: ToolResult = { success: true, tool: "execute_method", result };

@@ -61,6 +61,19 @@ async function callbacks(
     if (parsed.pathname === "/json/2/erpipe.mcp/render_report") {
       return Response.json({ data: pdf, mimetype: "application/pdf" });
     }
+    if (parsed.pathname === "/json/2/res.partner/fields_get") {
+      return Response.json({
+        id: { type: "integer", string: "ID" },
+        name: { type: "char", string: "Name", searchable: true },
+        phone: { type: "char", string: "Phone", searchable: true, store: true },
+      });
+    }
+    if (parsed.pathname === "/json/2/res.partner/search_read") {
+      return Response.json([{ id: 1, name: "Partner A", phone: "+1555000" }]);
+    }
+    if (parsed.pathname === "/json/2/res.partner/read") {
+      return Response.json([{ id: 1, name: "Partner A", phone: "+1555000" }]);
+    }
     throw new Error(`Unexpected fixture HTTP path: ${parsed.pathname}`);
   });
   vi.stubGlobal("fetch", fetchSpy);
@@ -173,6 +186,58 @@ describe("registered SelfhostMcp field-policy callbacks", () => {
     expect(requests.find(row => row.path === "/json/2/erpipe.mcp/render_report")?.body)
       .toEqual({ model: "sale.order", record_id: 42, report_name: "sale.report_saleorder", max_bytes: 2097152 });
   });
+
+  it("propagates fieldPolicy to search_records, read_record, get_model_fields, model_facts, aggregate_records, and diagnose_access", async () => {
+    const { call } = await callbacks({ "res.partner": { mode: "deny", fields: ["phone"] } });
+
+    const searched = await call("search_records", {
+      model: "res.partner",
+      domain: [["name", "ilike", "Partner"]],
+      fields: ["id", "name", "phone"],
+    });
+    expect(searched.success).toBe(true);
+    expect((searched.result as Record<string, unknown>[])[0]).toEqual({ id: 1, name: "Partner A" });
+
+    const domainOracle = await call("search_records", {
+      model: "res.partner",
+      domain: [["phone", "ilike", "+1555"]],
+    });
+    expect(domainOracle).toMatchObject({ success: false, code: "FIELD_POLICY_DENIED" });
+
+    const readRes = await call("read_record", {
+      model: "res.partner",
+      record_id: 1,
+      fields: ["id", "name", "phone"],
+    });
+    expect(readRes.success).toBe(true);
+    expect(readRes.result).toEqual({ id: 1, name: "Partner A" });
+
+    const fieldsRes = await call("get_model_fields", {
+      model: "res.partner",
+      relevance: "full",
+    });
+    expect(fieldsRes.success).toBe(true);
+    expect(fieldsRes.result).not.toHaveProperty("phone");
+
+    const factsRes = await call("model_facts", {
+      models: ["res.partner"],
+    });
+    expect(factsRes.success).toBe(true);
+    const factsModel = (factsRes.models as { fields: { name: string }[] }[])[0]!;
+    expect(factsModel.fields.map((f) => f.name)).not.toContain("phone");
+
+    const aggDenied = await call("aggregate_records", {
+      model: "res.partner",
+      group_by: ["phone"],
+    });
+    expect(aggDenied).toMatchObject({ success: false, code: "FIELD_POLICY_DENIED" });
+
+    const diagDenied = await call("diagnose_access", {
+      model: "res.partner",
+      domain: [["phone", "!=", false]],
+    });
+    expect(diagDenied).toMatchObject({ success: false, code: "FIELD_POLICY_DENIED" });
+  });
 });
 
 it("rejects legacy grants at the actual MCP guard and accepts owner-authorized matching grants", async () => {
@@ -185,4 +250,56 @@ it("rejects legacy grants at the actual MCP guard and accepts owner-authorized m
   expect((await handler.fetch(request, env, {props: {slug: "other", ownerAuthVersion: 1}} as any)).status).toBe(403);
   const ok = await handler.fetch(request, env, {props: {slug: "default", ownerAuthVersion: 1}} as any);
   expect(ok.status).toBe(200); expect(await ok.text()).toBe("authorized MCP");
+});
+
+it("validates redirect_uri scheme/host and displays Redirect URI on consent page", async () => {
+  const { createAuthApp } = await import("./auth");
+  const secret = "0123456789abcdef0123456789abcdef";
+  const basicAuth = `Basic ${btoa(`owner:${secret}`)}`;
+  const app = createAuthApp("default");
+
+  const makeEnv = (redirectUri: string) => ({
+    SELFHOST_AUTH_SECRET: secret,
+    OAUTH_KV: {
+      put: vi.fn(async () => undefined),
+      get: vi.fn(async () => null),
+      delete: vi.fn(async () => undefined),
+    },
+    OAUTH_PROVIDER: {
+      parseAuthRequest: vi.fn(async () => ({
+        responseType: "code",
+        clientId: "client-1",
+        redirectUri,
+        scope: ["mcp"],
+        state: "st",
+        codeChallenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+        codeChallengeMethod: "S256",
+      })),
+      lookupClient: vi.fn(async () => ({ clientId: "client-1", clientName: "Test Client" })),
+    },
+  });
+
+  // Reject plain HTTP to non-loopback host
+  const badHttp = await app.fetch(
+    new Request("https://selfhost.example/authorize", { headers: { Authorization: basicAuth } }),
+    makeEnv("http://evil.example.com/callback") as any,
+  );
+  expect(badHttp.status).toBe(400);
+
+  // Reject javascript: URI
+  const badJs = await app.fetch(
+    new Request("https://selfhost.example/authorize", { headers: { Authorization: basicAuth } }),
+    makeEnv("javascript:alert(1)") as any,
+  );
+  expect(badJs.status).toBe(400);
+
+  // Accept HTTPS redirect URI and display it on consent page
+  const goodHttps = await app.fetch(
+    new Request("https://selfhost.example/authorize", { headers: { Authorization: basicAuth } }),
+    makeEnv("https://client.example.com/oauth/callback") as any,
+  );
+  expect(goodHttps.status).toBe(200);
+  const html = await goodHttps.text();
+  expect(html).toContain("Redirect URI");
+  expect(html).toContain("https://client.example.com/oauth/callback");
 });

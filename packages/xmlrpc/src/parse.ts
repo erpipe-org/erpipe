@@ -101,7 +101,13 @@ function unwrapValue(node: unknown): unknown {
     for (const m of list) {
       const mem = m as { name?: string; value?: unknown };
       const name = xmlText(mem.name);
-      out[name] = unwrapValue(first(mem.value));
+      const val = unwrapValue(first(mem.value));
+      Object.defineProperty(out, name, {
+        value: val,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      });
     }
     return out;
   }

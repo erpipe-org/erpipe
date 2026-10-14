@@ -1,5 +1,6 @@
 import { XmlRpcClient } from "@erpipe/odoo-xmlrpc";
 import { OdooError } from "../errors.js";
+import { validateMethodName, validateModelName } from "../tools/helpers.js";
 import { type CloudflareAccessConfig, normalizeCloudflareAccess } from "./cloudflare-access.js";
 import type { OdooTransport, OdooVersion } from "./types.js";
 import { assertSafeOdooUrl, normalizeOdooOrigin } from "./url-policy.js";
@@ -11,9 +12,31 @@ export type XmlRpcConfig = {
   password: string;
   locale?: string;
   timeoutMs?: number;
+  maxResponseBytes?: number;
   allowHttp?: boolean;
+  allowLoopback?: boolean;
   cfAccess?: CloudflareAccessConfig;
 };
+
+function redactPassword(text: string, password: string): string {
+  if (!password || !text) return text;
+  const variants = new Set<string>([
+    password,
+    encodeURIComponent(password),
+    JSON.stringify(password).slice(1, -1),
+    password
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&apos;"),
+  ]);
+  let out = text;
+  for (const v of [...variants].filter(Boolean).sort((a, b) => b.length - a.length)) {
+    out = out.split(v).join("[redacted]");
+  }
+  return out;
+}
 
 export class XmlRpcTransport implements OdooTransport {
   readonly kind = "xmlrpc" as const;
@@ -26,10 +49,14 @@ export class XmlRpcTransport implements OdooTransport {
 
   constructor(config: XmlRpcConfig) {
     const origin = normalizeOdooOrigin(config.url);
-    assertSafeOdooUrl(origin, { allowHttp: config.allowHttp ?? true });
+    assertSafeOdooUrl(origin, {
+      allowHttp: config.allowHttp ?? true,
+      allowLoopback: config.allowLoopback ?? true,
+    });
     this.client = new XmlRpcClient({
       baseUrl: origin,
       timeoutMs: config.timeoutMs ?? 30_000,
+      maxResponseBytes: config.maxResponseBytes,
       cfAccess: normalizeCloudflareAccess(config.cfAccess),
     });
     this.db = config.db;
@@ -43,17 +70,22 @@ export class XmlRpcTransport implements OdooTransport {
   }
 
   async serverVersion(): Promise<OdooVersion> {
-    const v = (await this.client.call("/xmlrpc/2/common", "version", [])) as {
-      server_version?: string;
-      server_version_info?: number[];
-    };
-    const raw = String(v?.server_version ?? "unknown");
-    const info = v?.server_version_info;
-    return {
-      major: info?.[0] ?? 0,
-      minor: info?.[1] ?? 0,
-      raw,
-    };
+    try {
+      const v = (await this.client.call("/xmlrpc/2/common", "version", [])) as {
+        server_version?: string;
+        server_version_info?: number[];
+      };
+      const raw = String(v?.server_version ?? "unknown");
+      const info = v?.server_version_info;
+      return {
+        major: info?.[0] ?? 0,
+        minor: info?.[1] ?? 0,
+        raw,
+      };
+    } catch (e) {
+      const msg = redactPassword(e instanceof Error ? e.message : String(e), this.password);
+      throw new OdooError("TRANSPORT_ERROR", msg);
+    }
   }
 
   async executeKw(
@@ -62,6 +94,8 @@ export class XmlRpcTransport implements OdooTransport {
     args: unknown[],
     kwargs: Record<string, unknown> = {},
   ): Promise<unknown> {
+    validateModelName(model);
+    validateMethodName(method);
     if (["action_archive", "action_unarchive", "toggle_active"].includes(method)) {
       throw new OdooError("VALIDATION_ERROR", "Standard archive methods return None, which Odoo XML-RPC cannot serialize. Use the gated write path to set active instead.", "preview_write → validate_write → execute_approved_write with values={active:false|true}; do not replay a prior XML-RPC fault.");
     }
@@ -88,7 +122,7 @@ export class XmlRpcTransport implements OdooTransport {
         merged,
       ]);
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
+      const msg = redactPassword(e instanceof Error ? e.message : String(e), this.password);
       if (/access denied|accesserror/i.test(msg)) {
         throw new OdooError("ACCESS_DENIED", msg);
       }
@@ -98,12 +132,18 @@ export class XmlRpcTransport implements OdooTransport {
 
   private async ensureUid(): Promise<number> {
     if (this.uid != null) return this.uid;
-    const uid = await this.client.call("/xmlrpc/2/common", "authenticate", [
-      this.db,
-      this.username,
-      this.password,
-      {},
-    ]);
+    let uid: unknown;
+    try {
+      uid = await this.client.call("/xmlrpc/2/common", "authenticate", [
+        this.db,
+        this.username,
+        this.password,
+        {},
+      ]);
+    } catch (e) {
+      const msg = redactPassword(e instanceof Error ? e.message : String(e), this.password);
+      throw new OdooError("TRANSPORT_ERROR", msg);
+    }
     if (typeof uid !== "number" || uid === 0) {
       throw new OdooError("AUTH_FAILED", "XML-RPC authenticate failed");
     }

@@ -4,10 +4,18 @@
  */
 
 import { isOdooError, OdooError } from "../errors.js";
+import type { FieldPolicy } from "../field-policy.js";
 import { type ModelAllowlist, modelOpDenied } from "../model-allowlist.js";
 import { isSensitiveFieldName, rankRelevantFields } from "../smart-fields.js";
 import type { OdooTransport } from "../transport/types.js";
-import { clampLimit, fail, fieldsGet, type ToolResult, validateModelName } from "./helpers.js";
+import {
+  clampLimit,
+  fail,
+  fieldsGet,
+  filterFieldsMetadata,
+  type ToolResult,
+  validateModelName,
+} from "./helpers.js";
 
 export const MODEL_FACTS_DEFAULT_MAX_MODELS = 5;
 export const MODEL_FACTS_HARD_MAX_MODELS = 8;
@@ -134,12 +142,14 @@ export function compactFieldsGet(
   const total = Object.keys(fieldsMetadata).length;
   let names: string[];
   if (opts.fieldNames?.length) {
-    names = opts.fieldNames.filter((n) => n in fieldsMetadata).slice(0, maxFields);
+    names = opts.fieldNames
+      .filter((n) => Object.hasOwn(fieldsMetadata, n) && !isSensitiveFieldName(n))
+      .slice(0, maxFields);
   } else {
     const ranked = rankRelevantFields(fieldsMetadata, maxFields);
     names = ranked.map((r) => r.field);
     for (const forced of ["id", "name", "display_name"]) {
-      if (forced in fieldsMetadata && !names.includes(forced)) {
+      if (Object.hasOwn(fieldsMetadata, forced) && !names.includes(forced)) {
         names = [forced, ...names].slice(0, maxFields);
       }
     }
@@ -158,7 +168,7 @@ export function compactFieldsGet(
 
   const fields: CompactField[] = [];
   for (const name of names) {
-    const raw = fieldsMetadata[name];
+    const raw = Object.hasOwn(fieldsMetadata, name) ? fieldsMetadata[name] : undefined;
     if (!raw || typeof raw !== "object") continue;
     fields.push(compactOneField(name, raw as Record<string, unknown>));
   }
@@ -179,7 +189,7 @@ export function resolveIntentPackModels(query: string): string[] {
     .filter(Boolean);
   const out: string[] = [];
   for (const token of tokens) {
-    const pack = INTENT_PACKS[token];
+    const pack = Object.hasOwn(INTENT_PACKS, token) ? INTENT_PACKS[token] : undefined;
     if (pack) {
       for (const m of pack) {
         if (!out.includes(m)) out.push(m);
@@ -371,11 +381,14 @@ export async function modelFacts(
     field_names?: string[] | null;
     include_relations?: boolean;
     modelAllowlist?: ModelAllowlist;
+    fieldPolicy?: FieldPolicy;
+    instance?: string;
   } = {},
 ): Promise<ToolResult> {
   const started = Date.now();
   const callsAtStart = transportOdooCalls(transport);
   try {
+    const instance = opts.instance ?? "default";
     const intent: ModelFactsIntent = opts.intent ?? "search";
     if (!["search", "write", "domain", "overview"].includes(intent)) {
       throw new OdooError("VALIDATION_ERROR", 'intent must be "search"|"write"|"domain"|"overview"');
@@ -456,7 +469,8 @@ export async function modelFacts(
 
     for (const target of targets) {
       try {
-        const full = await fieldsGetWithOptionalRetry(transport, target.model);
+        const rawFull = await fieldsGetWithOptionalRetry(transport, target.model);
+        const full = filterFieldsMetadata(rawFull, opts.fieldPolicy, instance, target.model);
         const { fields, field_count_total, fingerprint } = compactFieldsGet(full, {
           maxFields,
           fieldNames: opts.field_names,

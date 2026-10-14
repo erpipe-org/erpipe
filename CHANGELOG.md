@@ -9,7 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Self-host client connections now require the instance owner to sign in before granting access. Set a strong `SELFHOST_AUTH_SECRET` before enabling new connections.
+- Field restrictions and model allowlists now apply consistently across record searches, single-record reads, grouped totals, schema lookups, and search filters.
+- Method calls validate Odoo method names and require write permission on the model before running state-changing actions, while approved writes block nested relational create/update/delete commands and keep Odoo chatter tracking active.
+- Self-host client connections now require the instance owner to sign in before granting access and display the client redirect address on the consent screen. Set a strong `SELFHOST_AUTH_SECRET` before enabling new connections.
 
 - Approved writes are refused when live `fields_get` no longer matches the hash stored at validation. Re-run `validate_write` after a schema change. The extra `fields_get` runs only when that hash is present.
 - A field-policy `fields` value that is not an array of strings is rejected. A string is no longer read as one character per name. Omitting `fields` still means an empty list.

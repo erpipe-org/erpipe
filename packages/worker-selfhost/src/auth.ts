@@ -15,6 +15,24 @@ export type SelfhostEnv = {
   OAUTH_PROVIDER: OAuthHelpers;
 };
 
+function isAllowedRedirectUri(raw: string): boolean {
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return false;
+  }
+  if (u.username || u.password || u.hash) return false;
+  const proto = u.protocol.toLowerCase();
+  if (proto === "https:") return Boolean(u.hostname);
+  if (proto === "http:") {
+    return u.hostname === "localhost" || u.hostname === "127.0.0.1" || u.hostname === "[::1]";
+  }
+  const blockedSchemes = new Set(["javascript:", "data:", "vbscript:", "file:", "blob:", "about:"]);
+  if (blockedSchemes.has(proto)) return false;
+  return /^[a-z][a-z0-9+.-]*:$/.test(proto);
+}
+
 export function createAuthApp(slug: string) {
   const app = new Hono<{ Bindings: SelfhostEnv }>();
 
@@ -79,6 +97,9 @@ export function createAuthApp(slug: string) {
       if (oauthReq.responseType !== "code" || !oauthReq.clientId || !oauthReq.redirectUri ||
           oauthReq.codeChallengeMethod !== "S256" || !/^[A-Za-z0-9_-]{43}$/.test(oauthReq.codeChallenge ?? "")) {
         throw new Error("Authorization requires a registered client, redirect URI and S256 PKCE code flow.");
+      }
+      if (!isAllowedRedirectUri(oauthReq.redirectUri)) {
+        throw new Error("Redirect URI must use HTTPS, loopback HTTP (localhost/127.0.0.1), or a custom native app scheme.");
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : "Invalid OAuth request.";

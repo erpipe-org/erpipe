@@ -34,11 +34,20 @@ function asBool(value: unknown): boolean {
 export class ModelAllowlist {
   private readonly byModel: Map<string, ModelAllowlistFlags>;
   private readonly unavailableMessage: string | null;
+  private readonly configured: boolean;
 
-  constructor(entries: ModelAllowlistEntry[] = [], unavailableMessage: string | null = null) {
+  constructor(
+    entries: ModelAllowlistEntry[] = [],
+    unavailableMessage: string | null = null,
+    configured = entries.length > 0,
+  ) {
     this.unavailableMessage = unavailableMessage;
+    this.configured = configured;
     this.byModel = new Map();
     for (const entry of entries) {
+      if (!entry.read && !entry.create && !entry.write && !entry.unlink) {
+        continue;
+      }
       this.byModel.set(entry.model, {
         read: entry.read,
         create: entry.create,
@@ -49,12 +58,12 @@ export class ModelAllowlist {
   }
 
   static open(): ModelAllowlist {
-    return new ModelAllowlist([]);
+    return new ModelAllowlist([], null, false);
   }
 
   /** Fail closed when stored JSON cannot be parsed. Denies every model/op. */
   static unavailable(message: string): ModelAllowlist {
-    return new ModelAllowlist([], message);
+    return new ModelAllowlist([], message, true);
   }
 
   /** Parse a document. Throws on malformed input (callers must fail closed). */
@@ -84,11 +93,11 @@ export class ModelAllowlist {
         unlink: asBool(row.unlink),
       });
     }
-    return new ModelAllowlist(entries);
+    return new ModelAllowlist(entries, null, true);
   }
 
   isOpen(): boolean {
-    return this.unavailableMessage == null && this.byModel.size === 0;
+    return this.unavailableMessage == null && !this.configured && this.byModel.size === 0;
   }
 
   listedModels(): string[] {

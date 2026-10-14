@@ -43,4 +43,16 @@ describe("XML-RPC Access transport", () => {
     expect(String(error)).not.toMatch(/PRIVATE|fixture-secret|<html>/);
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
+
+  it("rejects non-http(s) schemes and embedded credentials in baseUrl", () => {
+    expect(() => new XmlRpcClient({ baseUrl: "ftp://odoo.example.com" })).toThrow(/baseUrl must be http\(s\)/);
+    expect(() => new XmlRpcClient({ baseUrl: "https://user:pass@odoo.example.com" })).toThrow(/userinfo/);
+  });
+
+  it("enforces maxResponseBytes on XML-RPC responses", async () => {
+    const hugeXml = `<methodResponse><params><param><value><string>${"x".repeat(2048)}</string></value></param></params></methodResponse>`;
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(hugeXml)));
+    const client = new XmlRpcClient({ baseUrl: "https://odoo.example.com", maxResponseBytes: 512 });
+    await expect(client.call("/xmlrpc/2/common", "version", [])).rejects.toThrow(/XML-RPC response exceeded 512 bytes/);
+  });
 });

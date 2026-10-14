@@ -1,10 +1,15 @@
 import { isOdooError, OdooError } from "../errors.js";
 import { DOMAIN_INPUT_HINT } from "../domain-input.js";
-import { DEFAULT_MAX_SMART_FIELDS, selectSmartFields } from "../smart-fields.js";
+import type { FieldPolicy } from "../field-policy.js";
+import type { ModelAllowlist } from "../model-allowlist.js";
+import { DEFAULT_MAX_SMART_FIELDS, isSensitiveFieldName, selectSmartFields } from "../smart-fields.js";
 import { FIELDS_GET_ATTRIBUTES } from "../transport/json2-map.js";
 import type { OdooTransport } from "../transport/types.js";
 
 const MODEL_NAME_RE = /^[a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)*$/;
+const METHOD_NAME_RE = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
+const ORDER_CLAUSE_RE =
+  /^([a-zA-Z_][a-zA-Z0-9_.]*)(?:\s+(?:asc|desc))?(?:\s+nulls\s+(?:first|last))?$/i;
 
 export const MAX_SEARCH_LIMIT = 100;
 /** Agent search_records cap — smaller than aggregate/list_models. */
@@ -69,6 +74,105 @@ export function validateModelName(model: string): void {
   }
 }
 
+export function validateMethodName(method: string): void {
+  if (!METHOD_NAME_RE.test(method)) {
+    throw new OdooError("VALIDATION_ERROR", `Invalid method name: ${method}`);
+  }
+}
+
+export function filterFieldsMetadata(
+  fieldsMeta: Record<string, unknown>,
+  fieldPolicy?: FieldPolicy,
+  instance = "default",
+  model = "",
+): Record<string, unknown> {
+  if (!fieldPolicy) return fieldsMeta;
+  const [kept] = fieldPolicy.filterFields(instance, model, Object.keys(fieldsMeta));
+  const keptSet = new Set(kept);
+  return Object.fromEntries(
+    Object.entries(fieldsMeta).filter(([name]) => keptSet.has(name)),
+  );
+}
+
+export function extractDomainFields(domain: unknown[]): string[] {
+  const fields: string[] = [];
+  const visit = (node: unknown): void => {
+    if (!Array.isArray(node)) return;
+    if (
+      node.length >= 2 &&
+      typeof node[0] === "string" &&
+      node[0] !== "&" &&
+      node[0] !== "|" &&
+      node[0] !== "!" &&
+      typeof node[1] === "string"
+    ) {
+      fields.push(node[0].trim());
+      return;
+    }
+    for (const item of node) {
+      visit(item);
+    }
+  };
+  visit(domain);
+  return fields;
+}
+
+export function extractOrderFields(order: string | null | undefined): string[] {
+  if (!order?.trim()) return [];
+  const fields: string[] = [];
+  for (const rawClause of order.split(",")) {
+    const clause = rawClause.trim();
+    if (!clause) continue;
+    const match = ORDER_CLAUSE_RE.exec(clause);
+    if (!match?.[1]) {
+      throw new OdooError("VALIDATION_ERROR", `Invalid order clause: ${clause}`);
+    }
+    fields.push(match[1]);
+  }
+  return fields;
+}
+
+export function assertDomainAndOrderAllowed(
+  model: string,
+  domain: unknown[],
+  order?: string | null,
+  fieldPolicy?: FieldPolicy,
+  instance = "default",
+  modelAllowlist?: ModelAllowlist,
+): void {
+  const referenced = [...extractDomainFields(domain), ...extractOrderFields(order)];
+  if (!referenced.length) return;
+  const restrictsRelationalTraversal =
+    Boolean(fieldPolicy?.restrictsReads(instance)) ||
+    Boolean(modelAllowlist && !modelAllowlist.isOpen());
+
+  for (const rawField of referenced) {
+    const segments = rawField.split(".");
+    if (rawField.includes(".") && restrictsRelationalTraversal) {
+      throw new OdooError(
+        "FIELD_POLICY_DENIED",
+        `Dotted relational field ${JSON.stringify(rawField)} in domain/order is not allowed while field policy or model allowlist is active on ${model}`,
+      );
+    }
+    if (segments.some((seg) => isSensitiveFieldName(seg))) {
+      throw new OdooError(
+        "FIELD_POLICY_DENIED",
+        `Sensitive field ${JSON.stringify(rawField)} is not allowed in domain or order on ${model}`,
+      );
+    }
+    if (fieldPolicy) {
+      const candidates = rawField.includes(".") ? [rawField, segments[0]!] : [rawField];
+      const [, denied] = fieldPolicy.filterFields(instance, model, candidates);
+      if (denied.length > 0) {
+        throw new OdooError(
+          "FIELD_POLICY_DENIED",
+          `Field policy denies domain/order access to ${JSON.stringify(rawField)} on ${model}`,
+        );
+      }
+    }
+  }
+}
+
 export function clampLimit(limit: number, maximum = MAX_SEARCH_LIMIT): number {
   if (!Number.isFinite(limit) || limit < 1) {
     throw new OdooError("LIMIT_EXCEEDED", "limit must be >= 1");
@@ -107,18 +211,51 @@ export function normalizeDomainInput(domain: unknown): unknown[] {
   throw new OdooError("VALIDATION_ERROR", "domain must be a list or conditions object");
 }
 
+export type ResolveReadFieldsOpts = {
+  maxSmart?: number;
+  fieldPolicy?: FieldPolicy;
+  instance?: string;
+  model?: string;
+};
+
 /** Smart-fields via field_ranking port when fields omitted. */
 export function resolveReadFields(
   fieldsMeta: Record<string, unknown> | null,
   fields: string[] | null | undefined,
-  maxSmart = DEFAULT_MAX_SMART_FIELDS,
+  maxSmartOrOpts: number | ResolveReadFieldsOpts = DEFAULT_MAX_SMART_FIELDS,
+  maybeOpts?: ResolveReadFieldsOpts,
 ): string[] | null {
+  const maxSmart =
+    typeof maxSmartOrOpts === "number"
+      ? maxSmartOrOpts
+      : (maxSmartOrOpts?.maxSmart ?? DEFAULT_MAX_SMART_FIELDS);
+  const opts = typeof maxSmartOrOpts === "number" ? maybeOpts : maxSmartOrOpts;
+  const instance = opts?.instance ?? "default";
+  const model = opts?.model ?? "";
+  const policy = opts?.fieldPolicy;
+  const filteredMeta =
+    fieldsMeta && policy ? filterFieldsMetadata(fieldsMeta, policy, instance, model) : fieldsMeta;
+
   if (fields === undefined || fields === null) {
-    if (!fieldsMeta) return ["id", "name", "display_name"];
-    return selectSmartFields(fieldsMeta, maxSmart);
+    if (!filteredMeta) {
+      const fallback = ["id", "name", "display_name"];
+      return policy ? policy.filterFields(instance, model, fallback)[0] : fallback;
+    }
+    const smart = selectSmartFields(filteredMeta, maxSmart);
+    return policy ? policy.filterFields(instance, model, smart)[0] : smart;
   }
   if (fields.length === 1 && fields[0] === "*") {
-    return null; // all fields
+    if (policy?.restrictsReads(instance)) {
+      throw new OdooError(
+        "FIELD_POLICY_DENIED",
+        `Wildcard fields=["*"] is not allowed on ${model || "model"} while field policy restricts reads.`,
+      );
+    }
+    if (filteredMeta) {
+      const nonSensitive = Object.keys(filteredMeta).filter((name) => !isSensitiveFieldName(name));
+      return policy ? policy.filterFields(instance, model, nonSensitive)[0] : nonSensitive;
+    }
+    return null; // all fields when no fieldsMeta and no restrictive policy
   }
-  return fields;
+  return policy ? policy.filterFields(instance, model, fields)[0] : fields;
 }

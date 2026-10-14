@@ -109,7 +109,7 @@ function isSkipMeta(meta: Record<string, unknown>): boolean {
 }
 
 function smartScore(name: string, meta: Record<string, unknown>): number {
-  if (PRIORITY[name] != null) return PRIORITY[name]!;
+  if (Object.hasOwn(PRIORITY, name)) return PRIORITY[name]!;
   if (meta.tracking) return 50;
   const t = String(meta.type ?? "");
   if (name.endsWith("_id") && t === "many2one") return 45;
@@ -129,7 +129,7 @@ export function selectSmartFields(
   if (maxFields <= 0) return [];
   const forced = ["id"];
   for (const name of alwaysInclude) {
-    if (!forced.includes(name) && name in fieldsMetadata) forced.push(name);
+    if (!forced.includes(name) && Object.hasOwn(fieldsMetadata, name)) forced.push(name);
   }
   const candidates: [number, string][] = [];
   for (const [name, raw] of Object.entries(fieldsMetadata)) {
@@ -179,6 +179,7 @@ export function selectTextQueryFields(
   const searchable: Record<string, Record<string, unknown>> = {};
   for (const [name, raw] of Object.entries(fieldsMetadata)) {
     if (!raw || typeof raw !== "object") continue;
+    if (name === "__proto__" || name === "constructor" || name === "prototype") continue;
     const meta = raw as Record<string, unknown>;
     const t = String(meta.type ?? "");
     if (t !== "char" && t !== "text") continue;
@@ -187,7 +188,7 @@ export function selectTextQueryFields(
     if (!searchableFlag) continue;
     searchable[name] = meta;
   }
-  let selected = TEXT_QUERY_PRIORITY.filter((n) => n in searchable);
+  let selected = TEXT_QUERY_PRIORITY.filter((n) => Object.hasOwn(searchable, n));
   if (!selected.length && Object.keys(searchable).length) {
     selected = Object.keys(searchable).sort(
       (a, b) => smartScore(b, searchable[b]!) - smartScore(a, searchable[a]!) || a.localeCompare(b),

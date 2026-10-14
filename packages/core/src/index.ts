@@ -76,6 +76,7 @@ export {
   CLOUD_V1_RESOURCES,
   type OdooResourceContext,
   estimatedBase64Bytes,
+  parseBinSizeProbe,
   parseRecordFieldPath,
   readCloudV1Resource,
 } from "./resources.js";
@@ -89,11 +90,15 @@ export {
 export { type BuildDomainResult, buildDomain, type DomainConditionInput } from "./tools/domain.js";
 export {
   ABS_MAX_LIMIT,
+  assertDomainAndOrderAllowed,
   BULK_READ_ID_CAP,
   clampLimit,
   DEFAULT_PREVIEW_SLICE,
+  extractDomainFields,
+  extractOrderFields,
   fail,
   fieldsGet,
+  filterFieldsMetadata,
   MAX_SEARCH_LIMIT,
   SEARCH_RECORDS_DEFAULT_LIMIT,
   SEARCH_RECORDS_MAX_LIMIT,
@@ -101,6 +106,7 @@ export {
   PREVIEW_SLICE_MED,
   resolveReadFields,
   type ToolResult,
+  validateMethodName,
   validateModelName,
 } from "./tools/helpers.js";
 export {
@@ -154,8 +160,10 @@ export {
   hashFieldsGet,
   executeApprovedWrite,
   executeMethod,
+  MAX_CHATTER_BODY_LENGTH,
   PHASE3_TOOLS,
   previewWrite,
+  sanitizeOdooContext,
   validateWrite,
 } from "./tools/write.js";
 export {

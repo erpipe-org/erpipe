@@ -69,87 +69,117 @@ function expandIPv6(host: string): number[] | null {
 
 function isPrivateIPv4(host: string): boolean {
   const parts = host.split(".").map(Number);
-  if (parts.length !== 4 || parts.some((n) => !Number.isFinite(n) || n < 0 || n > 255)) {
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
     return false;
   }
-  const [a, b] = parts;
+  const [a, b, c] = parts as [number, number, number, number];
   return (
     a === 10 ||
     a === 127 ||
     a === 0 ||
-    (a === 172 && b !== undefined && b >= 16 && b <= 31) ||
-    (a === 192 && b === 168) ||
-    (a === 169 && b === 254)
+    (a === 100 && b >= 64 && b <= 127) || // 100.64.0.0/10 (CGNAT)
+    (a === 169 && b === 254) || // 169.254.0.0/16 (link-local / cloud metadata)
+    (a === 172 && b >= 16 && b <= 31) || // 172.16.0.0/12
+    (a === 192 && b === 0 && c === 0) || // 192.0.0.0/24 (IETF protocol assignments)
+    (a === 192 && b === 0 && c === 2) || // 192.0.2.0/24 (TEST-NET-1)
+    (a === 192 && b === 168) || // 192.168.0.0/16
+    (a === 198 && (b === 18 || b === 19)) || // 198.18.0.0/15 (benchmarking)
+    (a === 198 && b === 51 && c === 100) || // 198.51.100.0/24 (TEST-NET-2)
+    (a === 203 && b === 0 && c === 113) || // 203.0.113.0/24 (TEST-NET-3)
+    a >= 224 // 224.0.0.0/4 multicast + 240.0.0.0/4 reserved/broadcast
   );
 }
 
 /**
- * Block private / link-local / loopback / unique-local IPv6.
+ * Block private / link-local / loopback / unique-local / transition IPv6.
  * Local loopback (::1) is allowed separately for self-host (same as 127.0.0.1).
  */
 function isBlockedIPv6(host: string): boolean {
   const h = host.replace(/^\[|\]$/g, "").toLowerCase();
   if (h === "::1" || h === "0:0:0:0:0:0:0:1") {
-    return false; // loopback handled as local-dev allow
+    return false; // loopback handled via allowLoopback in assertSafeOdooUrl
   }
   // Unspecified
   if (h === "::" || h === "0:0:0:0:0:0:0:0") {
     return true;
   }
-  // IPv4-mapped IPv6 — URL.hostname may be ::ffff:x.x.x.x or ::ffff:c0a8:1 (hex)
-  const v4dotted = h.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i);
-  if (v4dotted?.[1] && isPrivateIPv4(v4dotted[1])) {
+  const words = expandIPv6(h);
+  if (!words) {
     return true;
   }
-  const v4hex = h.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i);
-  if (v4hex) {
-    const hi = parseInt(v4hex[1]!, 16);
-    const lo = parseInt(v4hex[2]!, 16);
-    const dotted = ipv4FromHextets(hi, lo);
-    if (isPrivateIPv4(dotted)) return true;
+  const [w0, w1, w2, w3, w4, w5, w6, w7] = words as [
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+  ];
+  // Loopback ::1
+  if (w0 === 0 && w1 === 0 && w2 === 0 && w3 === 0 && w4 === 0 && w5 === 0 && w6 === 0 && w7 === 1) {
+    return false;
   }
-  // IPv4-translated (::ffff:0:a.b.c.d / ::ffff:0:hhhh:hhhh) and NAT64 64:ff9b::/96.
-  // Dotted tails are decoded too; URL.hostname often rewrites them to hex first.
-  const words = expandIPv6(h);
-  if (words) {
-    const translated =
-      words[0] === 0 &&
-      words[1] === 0 &&
-      words[2] === 0 &&
-      words[3] === 0 &&
-      words[4] === 0xffff &&
-      words[5] === 0;
-    const nat64 =
-      words[0] === 0x64 &&
-      words[1] === 0xff9b &&
-      words[2] === 0 &&
-      words[3] === 0 &&
-      words[4] === 0 &&
-      words[5] === 0;
-    if ((translated || nat64) && isPrivateIPv4(ipv4FromHextets(words[6]!, words[7]!))) {
-      return true;
-    }
+  // IPv4-compatible IPv6 ::/96 (including ::, ::a.b.c.d)
+  if (w0 === 0 && w1 === 0 && w2 === 0 && w3 === 0 && w4 === 0 && w5 === 0) {
+    return true;
+  }
+  // IPv4-mapped ::ffff:0:0/96
+  if (w0 === 0 && w1 === 0 && w2 === 0 && w3 === 0 && w4 === 0 && w5 === 0xffff) {
+    if (isPrivateIPv4(ipv4FromHextets(w6, w7))) return true;
+  }
+  // IPv4-translated ::ffff:0:0:0/96 and NAT64 well-known 64:ff9b::/96
+  const translated =
+    w0 === 0 && w1 === 0 && w2 === 0 && w3 === 0 && w4 === 0xffff && w5 === 0;
+  const nat64 =
+    w0 === 0x0064 && w1 === 0xff9b && w2 === 0 && w3 === 0 && w4 === 0 && w5 === 0;
+  if ((translated || nat64) && isPrivateIPv4(ipv4FromHextets(w6, w7))) {
+    return true;
+  }
+  // NAT64 local-use 64:ff9b:1::/48 (RFC 8215)
+  if (w0 === 0x0064 && w1 === 0xff9b && w2 === 0x0001) {
+    return true;
+  }
+  // Discard-only 100::/64 (RFC 6666)
+  if (w0 === 0x0100 && w1 === 0 && w2 === 0 && w3 === 0) {
+    return true;
+  }
+  // Teredo 2001:0000::/32 (RFC 4380)
+  if (w0 === 0x2001 && w1 === 0x0000) {
+    return true;
+  }
+  // Documentation 2001:db8::/32 (RFC 3849)
+  if (w0 === 0x2001 && w1 === 0x0db8) {
+    return true;
+  }
+  // 6to4 2002::/16 (RFC 3056 / RFC 7526)
+  if (w0 === 0x2002) {
+    return true;
   }
   // Unique local fc00::/7 (fc.. / fd..)
-  if (h.startsWith("fc") || h.startsWith("fd")) {
+  if ((w0 & 0xfe00) === 0xfc00) {
     return true;
   }
   // Link-local fe80::/10
-  if (h.startsWith("fe8") || h.startsWith("fe9") || h.startsWith("fea") || h.startsWith("feb")) {
+  if ((w0 & 0xffc0) === 0xfe80) {
     return true;
   }
   // Site-local deprecated fec0::/10
-  if (h.startsWith("fec") || h.startsWith("fed") || h.startsWith("fee") || h.startsWith("fef")) {
+  if ((w0 & 0xffc0) === 0xfec0) {
     return true;
   }
   // Multicast ff00::/8
-  if (h.startsWith("ff")) {
+  if ((w0 & 0xff00) === 0xff00) {
     return true;
   }
   return false;
 }
 
-export function assertSafeOdooUrl(origin: string, { allowHttp = true } = {}): void {
+export function assertSafeOdooUrl(
+  origin: string,
+  { allowHttp = true, allowLoopback = true }: { allowHttp?: boolean; allowLoopback?: boolean } = {},
+): void {
   const u = new URL(origin);
   if (u.protocol === "http:" && !allowHttp) {
     throw new Error("odoo_url must be https");
@@ -161,8 +191,18 @@ export function assertSafeOdooUrl(origin: string, { allowHttp = true } = {}): vo
     throw new Error("odoo_url must not include userinfo");
   }
   const host = u.hostname.toLowerCase();
-  // Local dev OK for self-host
-  if (host === "localhost" || host === "127.0.0.1" || host === "[::1]" || host === "::1") {
+  const isLoopback =
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host === "127.0.0.1" ||
+    host === "[::1]" ||
+    host === "::1" ||
+    host === "[0:0:0:0:0:0:0:1]" ||
+    host === "0:0:0:0:0:0:0:1";
+  if (isLoopback) {
+    if (!allowLoopback) {
+      throw new Error("odoo_url must not target loopback addresses");
+    }
     return;
   }
   if (isIPv4Literal(host)) {

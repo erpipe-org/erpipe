@@ -213,10 +213,24 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
     registerResources(this.server, transport, fieldPolicy, modelAllowlist);
     const allTools = [...PHASE1_TOOLS, ...PHASE2_TOOLS, ...PHASE3_TOOLS, ...PHASE4_TOOLS, "ping"];
 
+    const readAnnotations = {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    } as const;
+    const writeAnnotations = {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: false,
+    } as const;
+
     this.server.tool(
       "ping",
       "Only if asked whether this Odoo connection is down.",
       {},
+      readAnnotations,
       async () =>
         textResult({
           ok: true,
@@ -234,6 +248,7 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
       "health_check",
       "Only if asked whether this Odoo connection is down.",
       {},
+      readAnnotations,
       async () =>
         textResult(
           healthCheck({
@@ -254,6 +269,7 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
         query: z.string().optional(),
         limit: z.number().int().positive().optional(),
       },
+      readAnnotations,
       async ({ query, limit }) => {
         if (!transport) return noOdoo();
         return textResult(await listModels(transport, { query, limit, modelAllowlist }));
@@ -269,9 +285,17 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
         relevance: z.string().optional(),
         max_fields: z.number().int().positive().optional(),
       },
+      readAnnotations,
       async (args) => {
         if (!transport) return noOdoo();
-        return textResult(await getModelFields(transport, { ...args, modelAllowlist }));
+        return textResult(
+          await getModelFields(transport, {
+            ...args,
+            modelAllowlist,
+            fieldPolicy,
+            instance: "default",
+          }),
+        );
       },
     );
 
@@ -287,9 +311,17 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
         field_names: z.array(z.string()).optional(),
         include_relations: z.boolean().optional(),
       },
+      readAnnotations,
       async (args) => {
         if (!transport) return noOdoo();
-        return textResult(await modelFacts(transport, { ...args, modelAllowlist }));
+        return textResult(
+          await modelFacts(transport, {
+            ...args,
+            modelAllowlist,
+            fieldPolicy,
+            instance: "default",
+          }),
+        );
       },
     );
 
@@ -305,9 +337,17 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
         order: z.string().optional(),
         query: z.string().optional(),
       },
+      readAnnotations,
       async (args) => {
         if (!transport) return noOdoo();
-        return textResult(await searchRecords(transport, { ...args, modelAllowlist }));
+        return textResult(
+          await searchRecords(transport, {
+            ...args,
+            modelAllowlist,
+            fieldPolicy,
+            instance: "default",
+          }),
+        );
       },
     );
 
@@ -319,9 +359,17 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
         record_id: z.number().int().positive(),
         fields: z.array(z.string()).optional(),
       },
+      readAnnotations,
       async (args) => {
         if (!transport) return noOdoo();
-        return textResult(await readRecord(transport, { ...args, modelAllowlist }));
+        return textResult(
+          await readRecord(transport, {
+            ...args,
+            modelAllowlist,
+            fieldPolicy,
+            instance: "default",
+          }),
+        );
       },
     );
 
@@ -338,6 +386,7 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
         ),
         logical_operator: z.string().optional(),
       },
+      readAnnotations,
       async ({ conditions, logical_operator }) =>
         textResult(
           buildDomainTool({
@@ -355,9 +404,10 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
         include_modules: z.boolean().optional(),
         module_limit: z.number().int().positive().optional(),
       },
+      readAnnotations,
       async (args) => {
         if (!transport) return noOdoo();
-        return textResult(await getOdooProfile(transport, args));
+        return textResult(await getOdooProfile(transport, { ...args, modelAllowlist }));
       },
     );
 
@@ -365,9 +415,10 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
       "get_current_context",
       "Read timezone and companies for the connected Odoo user. Does not list installed modules.",
       {},
+      readAnnotations,
       async () => {
         if (!transport) return noOdoo();
-        return textResult(await getCurrentContext(transport));
+        return textResult(await getCurrentContext(transport, { modelAllowlist }));
       },
     );
 
@@ -380,9 +431,17 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
         include_fields: z.boolean().optional(),
         limit: z.number().int().positive().optional(),
       },
+      readAnnotations,
       async (args) => {
         if (!transport) return noOdoo();
-        return textResult(await schemaCatalog(transport, { ...args, modelAllowlist }));
+        return textResult(
+          await schemaCatalog(transport, {
+            ...args,
+            modelAllowlist,
+            fieldPolicy,
+            instance: "default",
+          }),
+        );
       },
     );
 
@@ -399,9 +458,17 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
         offset: z.number().int().nonnegative().optional(),
         order: z.string().optional(),
       },
+      readAnnotations,
       async (args) => {
         if (!transport) return noOdoo();
-        return textResult(await aggregateRecords(transport, { ...args, modelAllowlist }));
+        return textResult(
+          await aggregateRecords(transport, {
+            ...args,
+            modelAllowlist,
+            fieldPolicy,
+            instance: "default",
+          }),
+        );
       },
     );
 
@@ -412,6 +479,7 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
         name: z.string(),
         limit: z.number().int().positive().optional(),
       },
+      readAnnotations,
       async (args) => {
         if (!transport) return noOdoo();
         return textResult(await searchEmployee(transport, { ...args, modelAllowlist }));
@@ -426,6 +494,7 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
         end_date: z.string(),
         employee_id: z.number().int().positive().optional(),
       },
+      readAnnotations,
       async (args) => {
         if (!transport) return noOdoo();
         return textResult(await searchHolidays(transport, { ...args, modelAllowlist }));
@@ -443,6 +512,7 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
         transport: z.string().optional(),
         target_version: z.string().optional(),
       },
+      readAnnotations,
       async (args) => textResult(diagnoseOdooCall({ ...args, modelAllowlist })),
     );
 
@@ -454,9 +524,17 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
         include_readonly: z.boolean().optional(),
         include_computed: z.boolean().optional(),
       },
+      readAnnotations,
       async (args) => {
         if (!transport) return noOdoo();
-        return textResult(await inspectModelRelationships(transport, { ...args, modelAllowlist }));
+        return textResult(
+          await inspectModelRelationships(transport, {
+            ...args,
+            modelAllowlist,
+            fieldPolicy,
+            instance: "default",
+          }),
+        );
       },
     );
 
@@ -471,9 +549,17 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
         expected_count: z.number().int().nonnegative().optional(),
         limit: z.number().int().positive().optional(),
       },
+      readAnnotations,
       async (args) => {
         if (!transport) return noOdoo();
-        return textResult(await diagnoseAccess(transport, { ...args, modelAllowlist }));
+        return textResult(
+          await diagnoseAccess(transport, {
+            ...args,
+            modelAllowlist,
+            fieldPolicy,
+            instance: "default",
+          }),
+        );
       },
     );
 
@@ -487,9 +573,17 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
         max_bytes: z.number().int().positive().optional(),
         include_datas: z.boolean().optional(),
       },
+      readAnnotations,
       async (args) => {
         if (!transport) return noOdoo();
-        return textResult(await readAttachment(transport, { ...args, modelAllowlist, fieldPolicy, instance: "default" }));
+        return textResult(
+          await readAttachment(transport, {
+            ...args,
+            modelAllowlist,
+            fieldPolicy,
+            instance: "default",
+          }),
+        );
       },
     );
 
@@ -505,6 +599,7 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
         record_ids: z.array(z.number().int().positive()).optional(),
         context: z.record(z.string(), z.unknown()).optional(),
       },
+      readAnnotations,
       async (args) =>
         textResult(
           await previewWrite({
@@ -526,6 +621,7 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
         record_ids: z.array(z.number().int().positive()).optional(),
         context: z.record(z.string(), z.unknown()).optional(),
       },
+      readAnnotations,
       async (args) => {
         if (!transport) return noOdoo();
         return textResult(
@@ -546,6 +642,7 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
         approval: z.record(z.string(), z.unknown()),
         confirm: z.boolean().optional(),
       },
+      writeAnnotations,
       async ({ approval, confirm }) => {
         if (!transport) return noOdoo();
         return textResult(
@@ -568,6 +665,7 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
         record_id: z.number().int().positive(),
         body: z.string(),
       },
+      writeAnnotations,
       async (args) => {
         if (!transport) return noOdoo();
         return textResult(await chatterPost(transport, { ...args, writesEnabled, modelAllowlist }));
@@ -583,6 +681,7 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
         args: z.array(z.unknown()).optional(),
         kwargs: z.record(z.string(), z.unknown()).optional(),
       },
+      writeAnnotations,
       async (args) => {
         if (!transport) return noOdoo();
         return textResult(
@@ -612,6 +711,7 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
         include_database_header: z.boolean().optional(),
         target_version: z.string().optional().describe("Target Odoo version; needed for positional read_group on Odoo 20."),
       },
+      readAnnotations,
       async (args) => textResult(generateJson2Payload(args)),
     );
 
@@ -628,6 +728,7 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
         use_live_metadata: z.boolean().optional(),
         include_debug: z.boolean().optional(),
       },
+      readAnnotations,
       async (args) => textResult(upgradeRiskReport(args)),
     );
 
@@ -644,6 +745,7 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
         business_context: z.record(z.string(), z.unknown()).optional(),
         use_live_metadata: z.boolean().optional(),
       },
+      readAnnotations,
       async (args) => textResult(fitGapReport(args)),
     );
 
@@ -655,7 +757,8 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
         use_live_metadata: z.boolean().optional(),
         module_limit: z.number().int().positive().optional(),
       },
-      async (args) => textResult(await businessPackReportLive(transport, args)),
+      readAnnotations,
+      async (args) => textResult(await businessPackReportLive(transport, { ...args, modelAllowlist })),
     );
 
     this.server.tool(
@@ -668,9 +771,17 @@ export class SelfhostMcp extends McpAgent<Env, Record<string, never>, Props> {
         report_id: z.number().int().positive().optional(),
         max_bytes: z.number().int().positive().optional(),
       },
+      readAnnotations,
       async (args) => {
         if (!transport) return noOdoo();
-        return textResult(await renderReport(transport, { ...args, modelAllowlist, fieldPolicy, instance: "default" }));
+        return textResult(
+          await renderReport(transport, {
+            ...args,
+            modelAllowlist,
+            fieldPolicy,
+            instance: "default",
+          }),
+        );
       },
     );
 

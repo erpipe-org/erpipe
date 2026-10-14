@@ -1,5 +1,6 @@
 import { OdooError } from "../errors.js";
 import { cloudflareAccessHeaders, CLOUDFLARE_ACCESS_HINT, summarizeOdooRedirectLocation, redactCloudflareAccessText } from "@erpipe/odoo-xmlrpc";
+import { validateMethodName, validateModelName } from "../tools/helpers.js";
 import { type CloudflareAccessConfig, normalizeCloudflareAccess } from "./cloudflare-access.js";
 import { json2PositionalArgNames } from "./json2-map.js";
 import type { OdooTransport, OdooVersion } from "./types.js";
@@ -14,6 +15,7 @@ export type Json2Config = {
   timeoutMs?: number;
   maxResponseBytes?: number;
   allowHttp?: boolean;
+  allowLoopback?: boolean;
   cfAccess?: CloudflareAccessConfig;
 };
 
@@ -21,6 +23,28 @@ const DEFAULT_TIMEOUT = 30_000;
 /** HTTP body cap; must fit ABS_MAX_ATTACHMENT_BYTES as JSON + base64 (~15 MiB → ~20 MiB). */
 export const JSON2_DEFAULT_MAX_RESPONSE_BYTES = 24 * 1024 * 1024;
 const DEFAULT_MAX_BYTES = JSON2_DEFAULT_MAX_RESPONSE_BYTES;
+
+function redactSecret(text: string, secret?: string): string {
+  if (!secret || !text) return text;
+  const variants = new Set<string>([
+    secret,
+    encodeURIComponent(secret),
+    JSON.stringify(secret).slice(1, -1),
+  ]);
+  let out = text;
+  for (const v of [...variants].filter(Boolean).sort((a, b) => b.length - a.length)) {
+    out = out.split(v).join("[redacted]");
+  }
+  return out;
+}
+
+function redactTransportText(
+  text: string,
+  cfAccess?: CloudflareAccessConfig,
+  apiKey?: string,
+): string {
+  return redactSecret(redactCloudflareAccessText(text, cfAccess), apiKey);
+}
 
 /** Origin+path only — Access login URLs carry tokens in the query. */
 export function summarizeJson2RedirectLocation(
@@ -36,9 +60,10 @@ export function json2HttpFailure(
   location: string | null,
   bodyText: string,
   cfAccess?: CloudflareAccessConfig,
+  apiKey?: string,
 ): OdooError {
-  bodyText = redactCloudflareAccessText(bodyText, cfAccess);
-  url = redactCloudflareAccessText(url, cfAccess);
+  bodyText = redactTransportText(bodyText, cfAccess, apiKey);
+  url = redactTransportText(url, cfAccess, apiKey);
   if (status === 401 || status === 403) {
     return new OdooError(
       "AUTH_FAILED",
@@ -46,7 +71,7 @@ export function json2HttpFailure(
     );
   }
   if (status >= 300 && status < 400) {
-    const dest = redactCloudflareAccessText(summarizeJson2RedirectLocation(location, url), cfAccess);
+    const dest = redactTransportText(summarizeJson2RedirectLocation(location, url), cfAccess, apiKey);
     return new OdooError(
       "TRANSPORT_ERROR",
       `JSON-2 ${url} HTTP ${status} redirect${dest} (redirects are not followed). Check the Odoo URL. ${CLOUDFLARE_ACCESS_HINT}`,
@@ -83,7 +108,7 @@ export function buildJson2Payload(
   }
   for (let i = 0; i < args.length; i++) {
     const name = argNames[i]!;
-    if (name in payload) {
+    if (Object.hasOwn(payload, name)) {
       throw new OdooError(
         "TRANSPORT_ERROR",
         `Argument ${name} passed both positionally and as keyword for ${method}.`,
@@ -108,7 +133,10 @@ export class Json2Transport implements OdooTransport {
 
   constructor(config: Json2Config) {
     this.origin = normalizeOdooOrigin(config.url);
-    assertSafeOdooUrl(this.origin, { allowHttp: config.allowHttp ?? true });
+    assertSafeOdooUrl(this.origin, {
+      allowHttp: config.allowHttp ?? true,
+      allowLoopback: config.allowLoopback ?? true,
+    });
     this.db = config.db;
     this.apiKey = config.apiKey;
     this.locale = config.locale;
@@ -148,6 +176,8 @@ export class Json2Transport implements OdooTransport {
     args: unknown[],
     kwargs: Record<string, unknown> = {},
   ): Promise<unknown> {
+    validateModelName(model);
+    validateMethodName(method);
     let merged = { ...kwargs };
     if (this.locale) {
       const ctx =
@@ -193,12 +223,12 @@ export class Json2Transport implements OdooTransport {
       });
       if (res.status >= 300 && res.status < 400) {
         await res.body?.cancel();
-        throw json2HttpFailure(url, res.status, res.headers.get("location"), "", this.cfAccess);
+        throw json2HttpFailure(url, res.status, res.headers.get("location"), "", this.cfAccess, this.apiKey);
       }
       const buf = await readBodyCapped(res, this.maxResponseBytes);
       const text = new TextDecoder().decode(buf);
       if (!res.ok) {
-        throw json2HttpFailure(url, res.status, res.headers.get("location"), text, this.cfAccess);
+        throw json2HttpFailure(url, res.status, res.headers.get("location"), text, this.cfAccess, this.apiKey);
       }
       if (!text) return null;
       try {
@@ -206,15 +236,24 @@ export class Json2Transport implements OdooTransport {
       } catch {
         throw new OdooError(
           "TRANSPORT_ERROR",
-          `JSON-2 returned invalid JSON: ${redactCloudflareAccessText(text, this.cfAccess).slice(0, 200)}`,
+          `JSON-2 returned invalid JSON: ${redactTransportText(text, this.cfAccess, this.apiKey).slice(0, 200)}`,
         );
       }
     } catch (e) {
-      if (e instanceof OdooError) throw e;
+      if (e instanceof OdooError) {
+        const redactedMsg = redactTransportText(e.message, this.cfAccess, this.apiKey);
+        if (redactedMsg !== e.message) {
+          throw new OdooError(e.code, redactedMsg, e.hint);
+        }
+        throw e;
+      }
       if (e instanceof Error && e.name === "AbortError") {
         throw new OdooError("TIMEOUT", `JSON-2 request timed out after ${this.timeoutMs}ms`);
       }
-      throw new OdooError("CONNECTION_FAILED", redactCloudflareAccessText(e instanceof Error ? e.message : String(e), this.cfAccess));
+      throw new OdooError(
+        "CONNECTION_FAILED",
+        redactTransportText(e instanceof Error ? e.message : String(e), this.cfAccess, this.apiKey),
+      );
     } finally {
       clearTimeout(timer);
     }
@@ -230,6 +269,7 @@ function parseVersion(raw: string): OdooVersion {
 async function readBodyCapped(res: Response, maxBytes: number): Promise<Uint8Array> {
   const cl = res.headers.get("content-length");
   if (cl && Number(cl) > maxBytes) {
+    await res.body?.cancel();
     throw new OdooError("LIMIT_EXCEEDED", `Response Content-Length ${cl} exceeds cap ${maxBytes}`);
   }
   const reader = res.body?.getReader();
@@ -242,6 +282,7 @@ async function readBodyCapped(res: Response, maxBytes: number): Promise<Uint8Arr
     if (value) {
       total += value.byteLength;
       if (total > maxBytes) {
+        await reader.cancel();
         throw new OdooError("LIMIT_EXCEEDED", `Response exceeded ${maxBytes} bytes`);
       }
       chunks.push(value);

@@ -1,13 +1,16 @@
 import { OdooError } from "../errors.js";
+import type { FieldPolicy } from "../field-policy.js";
 import { type ModelAllowlist, modelOpDenied } from "../model-allowlist.js";
-import { buildTextQueryDomain, rankRelevantFields } from "../smart-fields.js";
+import { buildTextQueryDomain, isSensitiveFieldName, rankRelevantFields } from "../smart-fields.js";
 import type { OdooTransport } from "../transport/types.js";
 import { buildDomain, type DomainConditionInput } from "./domain.js";
 import {
   ABS_MAX_LIMIT,
+  assertDomainAndOrderAllowed,
   clampLimit,
   fail,
   fieldsGet,
+  filterFieldsMetadata,
   normalizeDomainInput,
   resolveReadFields,
   SEARCH_RECORDS_DEFAULT_LIMIT,
@@ -97,6 +100,8 @@ export async function getModelFields(
     relevance?: string | null;
     max_fields?: number;
     modelAllowlist?: ModelAllowlist;
+    fieldPolicy?: FieldPolicy;
+    instance?: string;
   },
 ): Promise<ToolResult> {
   try {
@@ -107,10 +112,18 @@ export async function getModelFields(
     if (relevance !== "top" && relevance !== "full") {
       throw new OdooError("VALIDATION_ERROR", 'relevance must be "top" or "full"');
     }
-    let fields = await fieldsGet(transport, opts.model);
+    const instance = opts.instance ?? "default";
+    let fields = filterFieldsMetadata(
+      await fieldsGet(transport, opts.model),
+      opts.fieldPolicy,
+      instance,
+      opts.model,
+    );
     if (opts.field_names?.length) {
       fields = Object.fromEntries(
-        opts.field_names.filter((n) => n in fields).map((n) => [n, fields[n]]),
+        opts.field_names
+          .filter((n) => Object.hasOwn(fields, n) && !isSensitiveFieldName(n))
+          .map((n) => [n, fields[n]]),
       );
       return {
         success: true,
@@ -132,6 +145,9 @@ export async function getModelFields(
         ranking,
       };
     }
+    fields = Object.fromEntries(
+      Object.entries(fields).filter(([n]) => !isSensitiveFieldName(n)),
+    );
     return {
       success: true,
       count: Object.keys(fields).length,
@@ -154,6 +170,8 @@ export async function searchRecords(
     order?: string | null;
     query?: string | null;
     modelAllowlist?: ModelAllowlist;
+    fieldPolicy?: FieldPolicy;
+    instance?: string;
   },
 ): Promise<ToolResult> {
   try {
@@ -162,6 +180,7 @@ export async function searchRecords(
     if (denied) return { ...denied, tool: "search_records" };
     const offset = opts.offset ?? 0;
     if (offset < 0) throw new OdooError("VALIDATION_ERROR", "offset must be >= 0");
+    const instance = opts.instance ?? "default";
 
     const queryText = opts.query != null ? String(opts.query).trim() : "";
     const normalizedDomain = normalizeDomainInput(opts.domain);
@@ -181,13 +200,31 @@ export async function searchRecords(
       };
     }
 
+    assertDomainAndOrderAllowed(
+      opts.model,
+      normalizedDomain,
+      opts.order,
+      opts.fieldPolicy,
+      instance,
+      opts.modelAllowlist,
+    );
+
+    const isWildcard = opts.fields?.length === 1 && opts.fields[0] === "*";
+    if (isWildcard && opts.fieldPolicy?.restrictsReads(instance)) {
+      throw new OdooError(
+        "FIELD_POLICY_DENIED",
+        `Wildcard fields=["*"] is not allowed when field policy restricts reads on ${opts.model}.`,
+      );
+    }
+
     const requestedLimit = opts.limit;
     const limit = clampLimit(opts.limit ?? SEARCH_RECORDS_DEFAULT_LIMIT, SEARCH_RECORDS_MAX_LIMIT);
     let domain = normalizedDomain;
     let fieldsMeta: Record<string, unknown> | null = null;
-    if (opts.fields == null || queryText) {
+    if (opts.fields == null || queryText || isWildcard) {
       try {
-        fieldsMeta = await fieldsGet(transport, opts.model);
+        const rawMeta = await fieldsGet(transport, opts.model);
+        fieldsMeta = filterFieldsMetadata(rawMeta, opts.fieldPolicy, instance, opts.model);
       } catch {
         fieldsMeta = null;
       }
@@ -198,7 +235,11 @@ export async function searchRecords(
       domain = [...built.domain, ...domain];
       queryFieldsUsed = built.fieldsUsed;
     }
-    const resolved = resolveReadFields(fieldsMeta, opts.fields);
+    const resolved = resolveReadFields(fieldsMeta, opts.fields, {
+      fieldPolicy: opts.fieldPolicy,
+      instance,
+      model: opts.model,
+    });
     const kwargs: Record<string, unknown> = {
       domain,
       limit,
@@ -208,7 +249,21 @@ export async function searchRecords(
     if (opts.order) kwargs.order = opts.order;
 
     const records = await transport.executeKw(opts.model, "search_read", [], kwargs);
-    const list = Array.isArray(records) ? records : [];
+    let list = Array.isArray(records) ? (records as Record<string, unknown>[]) : [];
+    if (opts.fieldPolicy) {
+      [list] = opts.fieldPolicy.redactRecords(instance, opts.model, list);
+    }
+    const explicitRequested =
+      opts.fields != null && !isWildcard ? new Set(resolved ?? opts.fields) : null;
+    list = list.map((row) =>
+      row && typeof row === "object"
+        ? Object.fromEntries(
+            Object.entries(row).filter(
+              ([k]) => !isSensitiveFieldName(k) || (explicitRequested?.has(k) ?? false),
+            ),
+          )
+        : row,
+    );
     const report: ToolResult = {
       success: true,
       count: list.length,
@@ -267,6 +322,8 @@ export async function readRecord(
     record_id: number;
     fields?: string[] | null;
     modelAllowlist?: ModelAllowlist;
+    fieldPolicy?: FieldPolicy;
+    instance?: string;
   },
 ): Promise<ToolResult> {
   try {
@@ -276,15 +333,28 @@ export async function readRecord(
     if (!Number.isInteger(opts.record_id) || opts.record_id < 1) {
       throw new OdooError("VALIDATION_ERROR", "record_id must be > 0");
     }
+    const instance = opts.instance ?? "default";
+    const isWildcard = opts.fields?.length === 1 && opts.fields[0] === "*";
+    if (isWildcard && opts.fieldPolicy?.restrictsReads(instance)) {
+      throw new OdooError(
+        "FIELD_POLICY_DENIED",
+        `Wildcard fields=["*"] is not allowed when field policy restricts reads on ${opts.model}.`,
+      );
+    }
     let fieldsMeta: Record<string, unknown> | null = null;
-    if (opts.fields == null) {
+    if (opts.fields == null || isWildcard) {
       try {
-        fieldsMeta = await fieldsGet(transport, opts.model);
+        const rawMeta = await fieldsGet(transport, opts.model);
+        fieldsMeta = filterFieldsMetadata(rawMeta, opts.fieldPolicy, instance, opts.model);
       } catch {
         fieldsMeta = null;
       }
     }
-    const resolved = resolveReadFields(fieldsMeta, opts.fields);
+    const resolved = resolveReadFields(fieldsMeta, opts.fields, {
+      fieldPolicy: opts.fieldPolicy,
+      instance,
+      model: opts.model,
+    });
     const kwargs: Record<string, unknown> = {};
     if (resolved !== null) kwargs.fields = resolved;
     const rows = (await transport.executeKw(
@@ -299,9 +369,22 @@ export async function readRecord(
         error: `Record not found: ${opts.model} ID ${opts.record_id}`,
       };
     }
+    let row = rows[0] as Record<string, unknown>;
+    if (row && typeof row === "object") {
+      if (opts.fieldPolicy) {
+        [row] = opts.fieldPolicy.redactRecord(instance, opts.model, row);
+      }
+      const explicitRequested =
+        opts.fields != null && !isWildcard ? new Set(resolved ?? opts.fields) : null;
+      row = Object.fromEntries(
+        Object.entries(row).filter(
+          ([k]) => !isSensitiveFieldName(k) || (explicitRequested?.has(k) ?? false),
+        ),
+      );
+    }
     return {
       success: true,
-      result: rows[0],
+      result: row,
       smart_fields_applied: opts.fields == null,
       fields_used: resolved,
     };

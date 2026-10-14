@@ -6,17 +6,21 @@ import { OdooError } from "../errors.js";
 import { binaryBase64 } from "../binary.js";
 import { FieldPolicy } from "../field-policy.js";
 import { modelOpDenied, type ModelAllowlist } from "../model-allowlist.js";
+import { isSensitiveFieldName } from "../smart-fields.js";
 import { buildJson2Payload } from "../transport/json2.js";
 import { JSON2_POSITIONAL_ARG_MAP } from "../transport/json2-map.js";
 import type { OdooTransport } from "../transport/types.js";
 import {
   ABS_MAX_LIMIT,
+  assertDomainAndOrderAllowed,
   clampLimit,
   fail,
   fieldsGet,
+  filterFieldsMetadata,
   MAX_SEARCH_LIMIT,
   normalizeDomainInput,
   type ToolResult,
+  validateMethodName,
   validateModelName,
 } from "./helpers.js";
 
@@ -24,10 +28,22 @@ export type { ToolResult };
 
 export async function getOdooProfile(
   transport: OdooTransport,
-  opts: { include_modules?: boolean; module_limit?: number } = {},
+  opts: {
+    include_modules?: boolean;
+    module_limit?: number;
+    modelAllowlist?: ModelAllowlist;
+  } = {},
 ): Promise<ToolResult> {
   try {
-    const includeModules = opts.include_modules !== false;
+    const denied = modelOpDenied(opts.modelAllowlist, "res.users", "read");
+    if (denied) return { ...denied, tool: "get_odoo_profile" };
+    if (opts.include_modules === true) {
+      const modDenied = modelOpDenied(opts.modelAllowlist, "ir.module.module", "read");
+      if (modDenied) return { ...modDenied, tool: "get_odoo_profile" };
+    }
+    const includeModules =
+      opts.include_modules !== false &&
+      (!opts.modelAllowlist || opts.modelAllowlist.allows("ir.module.module", "read"));
     const moduleLimit = clampLimit(opts.module_limit ?? 100, ABS_MAX_LIMIT);
     const serverVersion = await transport.serverVersion();
     let userContext: unknown = null;
@@ -78,10 +94,13 @@ export async function schemaCatalog(
     include_fields?: boolean;
     limit?: number;
     modelAllowlist?: ModelAllowlist;
+    fieldPolicy?: FieldPolicy;
+    instance?: string;
   } = {},
 ): Promise<ToolResult> {
   try {
     const limit = clampLimit(opts.limit ?? 50, ABS_MAX_LIMIT);
+    const instance = opts.instance ?? "default";
     if (opts.models) {
       for (const m of opts.models) validateModelName(m);
     }
@@ -116,7 +135,11 @@ export async function schemaCatalog(
       };
       if (opts.include_fields) {
         try {
-          rec.fields = await fieldsGet(transport, row.model);
+          const rawFields = await fieldsGet(transport, row.model);
+          const filtered = filterFieldsMetadata(rawFields, opts.fieldPolicy, instance, row.model);
+          rec.fields = Object.fromEntries(
+            Object.entries(filtered).filter(([k]) => !isSensitiveFieldName(k)),
+          );
         } catch (e) {
           rec.fields_error = e instanceof Error ? e.message : String(e);
         }
@@ -160,10 +183,14 @@ function parseAllowedCompanyIds(value: unknown): number[] {
 async function loadCompanyNames(
   transport: OdooTransport,
   ids: number[],
+  modelAllowlist?: ModelAllowlist,
 ): Promise<Map<number, string | null>> {
   const names = new Map<number, string | null>();
   for (const id of ids) names.set(id, null);
   if (!ids.length) return names;
+  if (modelAllowlist && !modelAllowlist.allows("res.company", "read")) {
+    return names;
+  }
   try {
     const rows = (await transport.executeKw(
       "res.company",
@@ -220,13 +247,18 @@ async function loadUserCompanyFallback(
 }
 
 /** Lightweight per-instance context. Does not list installed modules. */
-export async function getCurrentContext(transport: OdooTransport): Promise<ToolResult> {
+export async function getCurrentContext(
+  transport: OdooTransport,
+  opts: { modelAllowlist?: ModelAllowlist } = {},
+): Promise<ToolResult> {
   try {
+    const denied = modelOpDenied(opts.modelAllowlist, "res.users", "read");
+    if (denied) return { ...denied, tool: "get_current_context" };
     const raw = await transport.executeKw("res.users", "context_get", []);
     const ctx = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
     const { tz, activeId, allowedIds } = await loadUserCompanyFallback(transport, ctx);
     const nameIds = [...new Set([...(activeId != null ? [activeId] : []), ...allowedIds])];
-    const names = await loadCompanyNames(transport, nameIds);
+    const names = await loadCompanyNames(transport, nameIds, opts.modelAllowlist);
     const company = (id: number) => ({ id, name: names.get(id) ?? null });
     return {
       success: true,
@@ -274,12 +306,15 @@ export async function aggregateRecords(
     offset?: number;
     order?: string | null;
     modelAllowlist?: ModelAllowlist;
+    fieldPolicy?: FieldPolicy;
+    instance?: string;
   },
 ): Promise<ToolResult> {
   try {
     validateModelName(opts.model);
     const denied = modelOpDenied(opts.modelAllowlist, opts.model, "read");
     if (denied) return { ...denied, tool: "aggregate_records" };
+    const instance = opts.instance ?? "default";
     const measuresProvided = (opts.measures ?? []).some(
       (m) => typeof m === "string" && m.trim() !== "",
     );
@@ -300,6 +335,50 @@ export async function aggregateRecords(
     if (offset < 0) throw new OdooError("VALIDATION_ERROR", "offset must be >= 0");
     const clampedLimit = opts.limit != null ? clampLimit(opts.limit, MAX_SEARCH_LIMIT) : null;
     const domain = normalizeDomainInput(opts.domain);
+    assertDomainAndOrderAllowed(
+      opts.model,
+      domain,
+      opts.order,
+      opts.fieldPolicy,
+      instance,
+      opts.modelAllowlist,
+    );
+
+    const groupByFields = groupBy.map((g) => String(g).split(":")[0]!.trim()).filter(Boolean);
+    const measureFields: string[] = [];
+    for (const spec of opts.measures || []) {
+      const [field] = parseMeasure(spec);
+      if (field !== "__count") measureFields.push(field);
+    }
+    const allAggFields = [...new Set([...groupByFields, ...measureFields])];
+    const hasPolicy = Boolean(opts.fieldPolicy?.restrictsReads(instance));
+    const hasClosedAllowlist = Boolean(opts.modelAllowlist && !opts.modelAllowlist.isOpen());
+    for (const f of allAggFields) {
+      if (f.includes(".") && (hasPolicy || hasClosedAllowlist)) {
+        throw new OdooError(
+          "FIELD_POLICY_DENIED",
+          `Dotted relational field '${f}' is not allowed in aggregate_records when field policy or model allowlist is active on ${opts.model}.`,
+        );
+      }
+      const rootField = f.split(".")[0]!;
+      if (isSensitiveFieldName(rootField) || isSensitiveFieldName(f)) {
+        throw new OdooError(
+          "FIELD_POLICY_DENIED",
+          `Sensitive field '${f}' is not allowed in aggregate_records on ${opts.model}.`,
+        );
+      }
+    }
+    if (opts.fieldPolicy && allAggFields.length > 0) {
+      const aggErr = opts.fieldPolicy.checkAggregateFields(
+        instance,
+        opts.model,
+        allAggFields.map((f) => f.split(".")[0]!),
+      );
+      if (aggErr) {
+        throw new OdooError("FIELD_POLICY_DENIED", aggErr);
+      }
+    }
+
     const version = await transport.serverVersion();
     const major = version.major;
     const normalizedMeasures: string[] = [];
@@ -449,25 +528,36 @@ export function diagnoseOdooCall(opts: {
       message: "Use an Odoo technical model name like 'res.partner'.",
     });
   }
+  try {
+    validateMethodName(opts.method);
+  } catch {
+    issues.push({
+      code: "invalid_method_name",
+      severity: "error",
+      message: "Use a valid Python identifier for method name.",
+    });
+  }
   const denied = issues.length ? null : modelOpDenied(opts.modelAllowlist, opts.model, "method");
   if (denied) return { ...denied, tool: "diagnose_odoo_call" };
   const args = opts.args ?? [];
   const kwargs = opts.kwargs ?? {};
   let json2: unknown = null;
-  let json2Ready = true;
-  try {
-    const body = buildJson2Payload(opts.method, args, kwargs, Number.parseInt(opts.target_version ?? "19", 10) || 19);
-    json2 = {
-      endpoint: `/json/2/${opts.model}/${opts.method}`,
-      body,
-    };
-  } catch (e) {
-    json2Ready = false;
-    issues.push({
-      code: "json2_positional_unsupported",
-      severity: "error",
-      message: e instanceof Error ? e.message : String(e),
-    });
+  let json2Ready = issues.length === 0;
+  if (json2Ready) {
+    try {
+      const body = buildJson2Payload(opts.method, args, kwargs, Number.parseInt(opts.target_version ?? "19", 10) || 19);
+      json2 = {
+        endpoint: `/json/2/${opts.model}/${opts.method}`,
+        body,
+      };
+    } catch (e) {
+      json2Ready = false;
+      issues.push({
+        code: "json2_positional_unsupported",
+        severity: "error",
+        message: e instanceof Error ? e.message : String(e),
+      });
+    }
   }
   const destructive = new Set(["create", "write", "unlink"]);
   const safety = destructive.has(opts.method)
@@ -496,7 +586,7 @@ export function diagnoseOdooCall(opts: {
     classification: {
       ...safety,
       json2_ready: json2Ready,
-      json2_mapped: opts.method in JSON2_POSITIONAL_ARG_MAP,
+      json2_mapped: Object.hasOwn(JSON2_POSITIONAL_ARG_MAP, opts.method),
     },
     issues,
     suggested_payload: {
@@ -514,13 +604,21 @@ export async function inspectModelRelationships(
     include_readonly?: boolean;
     include_computed?: boolean;
     modelAllowlist?: ModelAllowlist;
+    fieldPolicy?: FieldPolicy;
+    instance?: string;
   },
 ): Promise<ToolResult> {
   try {
     validateModelName(opts.model);
     const denied = modelOpDenied(opts.modelAllowlist, opts.model, "read");
     if (denied) return { ...denied, tool: "inspect_model_relationships" };
-    const fieldsMetadata = await fieldsGet(transport, opts.model);
+    const instance = opts.instance ?? "default";
+    const fieldsMetadata = filterFieldsMetadata(
+      await fieldsGet(transport, opts.model),
+      opts.fieldPolicy,
+      instance,
+      opts.model,
+    );
     const includeReadonly = opts.include_readonly !== false;
     const includeComputed = opts.include_computed !== false;
     const relationships: Record<string, Record<string, unknown>[]> = {
@@ -530,6 +628,7 @@ export async function inspectModelRelationships(
     };
     const requiredFields: Record<string, unknown>[] = [];
     for (const [fieldName, raw] of Object.entries(fieldsMetadata).sort()) {
+      if (isSensitiveFieldName(fieldName)) continue;
       if (!raw || typeof raw !== "object") continue;
       const meta = raw as Record<string, unknown>;
       const fieldType = String(meta.type ?? "");
@@ -586,18 +685,29 @@ export async function diagnoseAccess(
     expected_count?: number | null;
     limit?: number;
     modelAllowlist?: ModelAllowlist;
+    fieldPolicy?: FieldPolicy;
+    instance?: string;
   },
 ): Promise<ToolResult> {
   try {
     validateModelName(opts.model);
     const denied = modelOpDenied(opts.modelAllowlist, opts.model, "read");
     if (denied) return { ...denied, tool: "diagnose_access" };
+    const instance = opts.instance ?? "default";
     const operation = opts.operation ?? "read";
     const limit = clampLimit(opts.limit ?? 50, ABS_MAX_LIMIT);
     let countDomain = normalizeDomainInput(opts.domain);
     if (opts.record_ids?.length) {
       countDomain = [["id", "in", opts.record_ids]];
     }
+    assertDomainAndOrderAllowed(
+      opts.model,
+      countDomain,
+      null,
+      opts.fieldPolicy,
+      instance,
+      opts.modelAllowlist,
+    );
     let visibleCount: number | null = null;
     try {
       visibleCount = Number(
@@ -723,6 +833,14 @@ export async function readAttachment(
     if (opts.attachment_id == null) {
       const limit = clampLimit(opts.limit ?? 20, 50);
       const domain = normalizeDomainInput(opts.domain);
+      assertDomainAndOrderAllowed(
+        "ir.attachment",
+        domain,
+        null,
+        policy,
+        instance,
+        opts.modelAllowlist,
+      );
       const rows = (await transport.executeKw("ir.attachment", "search_read", [], {
         domain,
         fields: metaFields,
